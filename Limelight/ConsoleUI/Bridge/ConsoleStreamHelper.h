@@ -45,6 +45,12 @@ NS_ASSUME_NONNULL_BEGIN
              discoveryManager:(DiscoveryManager *)discMan
                    completion:(void (^)(BOOL success, NSString * _Nullable errorMessage))completion;
 
++ (void)unlockHost:(TemporaryHost *)host
+           withPIN:(NSString *)pin
+  discoveryManager:(DiscoveryManager *)discMan
+     statusHandler:(void (^ _Nullable)(NSString *statusMessage))statusHandler
+        completion:(void (^)(BOOL success, NSString * _Nullable errorMessage))completion;
+
 + (void)runNetworkTestWithCompletion:(void (^)(BOOL blocked, BOOL inconclusive, NSString *message))completion;
 
 @end

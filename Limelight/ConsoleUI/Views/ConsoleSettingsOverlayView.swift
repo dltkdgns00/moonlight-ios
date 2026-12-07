@@ -29,7 +29,7 @@ struct ConsoleSettingsOverlayView: View {
             VStack(spacing: 12) {
                 // Header + Category Tabs
                 HStack(spacing: 12) {
-                    Text("콘솔 & 스트리밍 설정")
+                    Text("설정")
                         .font(.system(size: 18, weight: .heavy))
                         .foregroundColor(theme.textPrimaryColor)
 
@@ -170,7 +170,7 @@ private struct SettingsRowView: View {
                     }
                 }
 
-                if isFocused && row != .customWolURL {
+                if isFocused && row != .customWolURL && row != .customShutdownURL && row != .windowsPin {
                     Button {
                         ConsoleInputRouter.adjustSetting(row: row, delta: -1, sessionVM: sessionVM, themeManager: themeManager)
                     } label: {
@@ -191,7 +191,7 @@ private struct SettingsRowView: View {
                             .fill(isHighlightedValue ? theme.brandAccentColor : Color.white.opacity(0.10))
                     )
 
-                if isFocused && row != .customWolURL {
+                if isFocused && row != .customWolURL && row != .customShutdownURL && row != .windowsPin {
                     Button {
                         ConsoleInputRouter.adjustSetting(row: row, delta: 1, sessionVM: sessionVM, themeManager: themeManager)
                     } label: {
@@ -236,6 +236,8 @@ private struct SettingsRowView: View {
         case .reloadCustomThemes: return "외부 JSON 테마 다시 불러오기"
         case .uiSoundEffects: return "런처 UI 효과음"
         case .customWolURL: return "HTTP WOL URL 설정"
+        case .customShutdownURL: return "HTTP 종료 URL 설정"
+        case .windowsPin: return "Windows PIN 설정"
         case .showHiddenApps: return "라이브러리에 숨긴 게임 탭 표시"
         }
     }
@@ -255,6 +257,16 @@ private struct SettingsRowView: View {
                 return "\(host.name): \(host.maskedWolURLDisplay)"
             }
             return "선택된 호스트 PC의 외부 HTTP WOL 요청 URL"
+        case .customShutdownURL:
+            if let host = sessionVM.selectedHost {
+                return "\(host.name): \(host.maskedShutdownURLDisplay)"
+            }
+            return "선택된 호스트 PC의 외부 HTTP 원격 종료 URL"
+        case .windowsPin:
+            if let host = sessionVM.selectedHost {
+                return "\(host.name): Keychain 안전 저장 (잠금 해제 매크로용)"
+            }
+            return "잠금 해제 후 실행 시 자동 입력할 Windows PIN (기기에만 저장)"
         default: return nil
         }
     }
@@ -290,6 +302,10 @@ private struct SettingsRowView: View {
         case .uiSoundEffects: return sessionVM.uiSoundEnabled ? "켜짐" : "꺼짐"
         case .customWolURL:
             return (sessionVM.selectedHost?.hasCustomWolURL == true) ? "편집" : "등록"
+        case .customShutdownURL:
+            return (sessionVM.selectedHost?.hasCustomShutdownURL == true) ? "편집" : "등록"
+        case .windowsPin:
+            return (sessionVM.selectedHost?.hasSavedPIN == true) ? "변경" : "등록"
         case .showHiddenApps: return sessionVM.showHiddenApps ? "표시 중" : "숨김"
         }
     }
@@ -302,6 +318,8 @@ private struct SettingsRowView: View {
         case .statsOverlay: return s.statsOverlay
         case .uiSoundEffects: return sessionVM.uiSoundEnabled
         case .customWolURL: return sessionVM.selectedHost?.hasCustomWolURL == true
+        case .customShutdownURL: return sessionVM.selectedHost?.hasCustomShutdownURL == true
+        case .windowsPin: return sessionVM.selectedHost?.hasSavedPIN == true
         case .showHiddenApps: return sessionVM.showHiddenApps
         default: return isFocused
         }

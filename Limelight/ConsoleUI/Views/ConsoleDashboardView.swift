@@ -15,7 +15,8 @@ struct ConsoleDashboardRootView: View {
     @State private var manualHostIP: String = ""
     @State private var customResWidthText: String = ""
     @State private var customResHeightText: String = ""
-    @State private var customWolURLText: String = ""
+    @State private var customHostURLText: String = ""
+    @State private var hostPINText: String = ""
 
     private var theme: ConsoleThemeDefinition { themeManager.currentTheme }
 
@@ -177,32 +178,61 @@ struct ConsoleDashboardRootView: View {
                 customResHeightText = "\(sessionVM.settingsState.height)"
             }
         }
-        .alert("HTTP WOL URL 설정", isPresented: $sessionVM.isPresentingCustomWolURLPrompt) {
-            TextField("https://example.com/wol?token=...", text: $customWolURLText)
+        .alert(sessionVM.customHostURLEditingKind.promptTitle, isPresented: $sessionVM.isPresentingCustomHostURLPrompt) {
+            TextField(sessionVM.customHostURLEditingKind.promptPlaceholder, text: $customHostURLText)
                 .keyboardType(.URL)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
             Button("취소", role: .cancel) {
-                customWolURLText = ""
+                customHostURLText = ""
             }
             Button("삭제", role: .destructive) {
-                if let uuid = sessionVM.customWolEditingHostUUID {
-                    sessionVM.setCustomWolURL("", for: uuid)
+                if let uuid = sessionVM.customHostURLEditingHostUUID {
+                    sessionVM.setCustomHostURL("", for: uuid, kind: sessionVM.customHostURLEditingKind)
                 }
-                customWolURLText = ""
+                customHostURLText = ""
             }
             Button("저장") {
-                if let uuid = sessionVM.customWolEditingHostUUID {
-                    sessionVM.setCustomWolURL(customWolURLText, for: uuid)
+                if let uuid = sessionVM.customHostURLEditingHostUUID {
+                    sessionVM.setCustomHostURL(customHostURLText, for: uuid, kind: sessionVM.customHostURLEditingKind)
                 }
-                customWolURLText = ""
+                customHostURLText = ""
             }
         } message: {
-            Text("PC가 꺼져 있을 때 X 버튼으로 호출할 HTTP WOL URL을 입력해 주세요. (기기에만 로컬 저장됩니다)")
+            Text(sessionVM.customHostURLEditingKind.promptMessage)
         }
-        .onChange(of: sessionVM.isPresentingCustomWolURLPrompt) { presented in
-            if presented, let uuid = sessionVM.customWolEditingHostUUID {
-                customWolURLText = sessionVM.customWolURL(for: uuid) ?? ""
+        .onChange(of: sessionVM.isPresentingCustomHostURLPrompt) { presented in
+            if presented, let uuid = sessionVM.customHostURLEditingHostUUID {
+                customHostURLText = sessionVM.customHostURL(for: uuid, kind: sessionVM.customHostURLEditingKind) ?? ""
+            }
+        }
+        .alert("Windows PIN 설정", isPresented: $sessionVM.isPresentingHostPINPrompt) {
+            SecureField("Windows PIN 입력", text: $hostPINText)
+                .keyboardType(.asciiCapable)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button("취소", role: .cancel) {
+                hostPINText = ""
+                sessionVM.cancelHostPINPrompt()
+            }
+            Button("삭제", role: .destructive) {
+                if let uuid = sessionVM.hostPINEditingHostUUID {
+                    sessionVM.saveHostPIN("", for: uuid)
+                }
+                hostPINText = ""
+            }
+            Button("저장") {
+                if let uuid = sessionVM.hostPINEditingHostUUID {
+                    sessionVM.saveHostPIN(hostPINText, for: uuid)
+                }
+                hostPINText = ""
+            }
+        } message: {
+            Text("잠금 화면 해제에 사용할 PIN을 입력해 주세요. iPhone Keychain에만 안전하게 저장됩니다.")
+        }
+        .onChange(of: sessionVM.isPresentingHostPINPrompt) { presented in
+            if presented {
+                hostPINText = ""
             }
         }
     }
@@ -310,7 +340,7 @@ struct ConsoleTopHUDView: View {
                             .foregroundColor(theme.textSecondaryColor)
                     }
                     .padding(.horizontal, 9)
-                    .padding(.vertical, 5)
+                    .frame(height: 28)
                     .background(theme.surfaceColor.opacity(theme.surfaceOpacity), in: Capsule())
                     .overlay(Capsule().strokeBorder(theme.glassStrokeColor, lineWidth: 0.8))
 
@@ -330,8 +360,9 @@ struct ConsoleTopHUDView: View {
 
                             if sessionVM.isSyncingHost {
                                 ProgressView()
-                                    .scaleEffect(0.6)
+                                    .controlSize(.mini)
                                     .tint(theme.textSecondaryColor)
+                                    .frame(width: 12, height: 12)
                             } else if let host = sessionVM.selectedHost, host.state == .offline {
                                 Text("오프라인")
                                     .font(.system(size: 9.5, weight: .bold))
@@ -342,7 +373,7 @@ struct ConsoleTopHUDView: View {
                             }
                         }
                         .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
+                        .frame(height: 28)
                         .background(theme.surfaceColor.opacity(theme.surfaceOpacity), in: Capsule())
                         .overlay(Capsule().strokeBorder(theme.glassStrokeColor, lineWidth: 0.8))
                     }
@@ -367,7 +398,7 @@ struct ConsoleTopHUDView: View {
                             .lineLimit(1)
                     }
                     .padding(.horizontal, 9)
-                    .padding(.vertical, 5)
+                    .frame(height: 28)
                     .background(theme.surfaceColor.opacity(theme.surfaceOpacity), in: Capsule())
                     .overlay(
                         Capsule().strokeBorder(
@@ -388,11 +419,25 @@ struct ConsoleTopHUDView: View {
                                 .foregroundColor(theme.textPrimaryColor)
                         }
                         .padding(.horizontal, 9)
-                        .padding(.vertical, 5)
+                        .frame(height: 28)
                         .background(theme.surfaceColor.opacity(theme.surfaceOpacity), in: Capsule())
                         .overlay(Capsule().strokeBorder(theme.glassStrokeColor, lineWidth: 0.8))
                     }
                     .buttonStyle(.plain)
+
+                    if sessionVM.selectedHost?.state == .online {
+                        Button {
+                            sessionVM.requestShutdownConfirmation()
+                        } label: {
+                            Image(systemName: "power")
+                                .font(.system(size: 11.5, weight: .bold))
+                                .foregroundColor(theme.offlineColor)
+                                .frame(width: 28, height: 28)
+                                .background(theme.surfaceColor.opacity(theme.surfaceOpacity), in: Circle())
+                                .overlay(Circle().strokeBorder(theme.offlineColor.opacity(0.5), lineWidth: 0.9))
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
             }
 
@@ -790,9 +835,21 @@ struct ConsoleBottomPromptBarView: View {
 
             Spacer()
 
+            if sessionVM.selectedHost?.state == .online {
+                PromptHintItem(
+                    kind: .dpadUp,
+                    title: "PC 종료",
+                    usesPlayStation: ps,
+                    swapABXY: swap,
+                    theme: theme
+                ) {
+                    sessionVM.requestShutdownConfirmation()
+                }
+            }
+
             PromptHintItem(
                 kind: .menu,
-                title: "스트리밍 설정",
+                title: "설정",
                 usesPlayStation: ps,
                 swapABXY: swap,
                 theme: theme

@@ -28,61 +28,38 @@ struct ConsoleActionModalView: View {
                     }
                 }
 
-            VStack(spacing: 16) {
+            VStack(spacing: 12) {
                 switch modal {
                 case .actionSheet(let title, let subtitle, let items, let selectedIndex):
-                    VStack(spacing: 4) {
+                    VStack(spacing: 3) {
                         Text(title)
-                            .font(.system(size: 18, weight: .heavy))
+                            .font(.system(size: 17, weight: .heavy))
                             .foregroundColor(theme.textPrimaryColor)
                             .lineLimit(1)
                         if let subtitle, !subtitle.isEmpty {
                             Text(subtitle)
-                                .font(.system(size: 12, weight: .medium))
+                                .font(.system(size: 11.5, weight: .medium))
                                 .foregroundColor(theme.textSecondaryColor)
                                 .multilineTextAlignment(.center)
+                                .lineLimit(2)
                         }
                     }
 
-                    VStack(spacing: 8) {
-                        ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
-                            let focused = (idx == selectedIndex)
-                            Button {
-                                sessionVM.executeModalAction(item)
-                            } label: {
-                                HStack(spacing: 12) {
-                                    Image(systemName: item.systemImage)
-                                        .font(.system(size: 15, weight: .bold))
-                                        .foregroundColor(
-                                            item.isDestructive ? .red : (focused ? .white : theme.brandAccentColor)
-                                        )
-                                        .frame(width: 24)
+                    ViewThatFits(in: .vertical) {
+                        actionItemsStack(items: items, selectedIndex: selectedIndex)
 
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(item.title)
-                                            .font(.system(size: 14, weight: .bold))
-                                            .foregroundColor(item.isDestructive && !focused ? .red : theme.textPrimaryColor)
-                                        if let sub = item.subtitle {
-                                            Text(sub)
-                                                .font(.system(size: 11, weight: .medium))
-                                                .foregroundColor(theme.textMutedColor)
-                                                .lineLimit(1)
-                                        }
-                                    }
-                                    Spacer()
-                                }
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 10)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .fill(focused ? theme.surfaceElevatedColor : theme.surfaceElevatedColor.opacity(0.45))
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .strokeBorder(focused ? theme.focusRingColor : Color.clear, lineWidth: 2)
-                                )
+                        ScrollViewReader { proxy in
+                            ScrollView(.vertical, showsIndicators: true) {
+                                actionItemsStack(items: items, selectedIndex: selectedIndex)
                             }
-                            .buttonStyle(.plain)
+                            .onAppear {
+                                proxy.scrollTo(selectedIndex, anchor: .center)
+                            }
+                            .onChange(of: selectedIndex) { newIdx in
+                                withAnimation(.easeOut(duration: 0.14)) {
+                                    proxy.scrollTo(newIdx, anchor: .center)
+                                }
+                            }
                         }
                     }
 
@@ -161,7 +138,7 @@ struct ConsoleActionModalView: View {
                     }
                 }
             }
-            .padding(22)
+            .padding(18)
             .frame(maxWidth: 460)
             .background(
                 RoundedRectangle(cornerRadius: 20, style: .continuous)
@@ -173,6 +150,56 @@ struct ConsoleActionModalView: View {
             )
             .shadow(color: .black.opacity(0.7), radius: 28, y: 12)
             .padding(.horizontal, 24)
+            .padding(.vertical, 14)
         }
+    }
+
+    @ViewBuilder
+    private func actionItemsStack(items: [ConsoleModalAction], selectedIndex: Int) -> some View {
+        VStack(spacing: 6) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
+                let focused = (idx == selectedIndex)
+                Button {
+                    sessionVM.executeModalAction(item)
+                } label: {
+                    HStack(spacing: 11) {
+                        Image(systemName: item.systemImage)
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundColor(
+                                item.isDestructive ? .red : (focused ? .white : theme.brandAccentColor)
+                            )
+                            .frame(width: 22)
+
+                        VStack(alignment: .leading, spacing: 1.5) {
+                            Text(item.title)
+                                .font(.system(size: 13.5, weight: .bold))
+                                .foregroundColor(item.isDestructive && !focused ? .red : theme.textPrimaryColor)
+                                .lineLimit(1)
+                            if let sub = item.subtitle {
+                                Text(sub)
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .foregroundColor(theme.textMutedColor)
+                                    .lineLimit(1)
+                            }
+                        }
+                        Spacer()
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(focused ? theme.surfaceElevatedColor : theme.surfaceElevatedColor.opacity(0.45))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(focused ? theme.focusRingColor : Color.clear, lineWidth: 2)
+                    )
+                }
+                .buttonStyle(.plain)
+                .id(idx)
+            }
+        }
+        .padding(.horizontal, 2)
+        .padding(.vertical, 2)
     }
 }

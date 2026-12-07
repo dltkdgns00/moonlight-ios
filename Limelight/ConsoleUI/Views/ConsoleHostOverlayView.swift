@@ -52,7 +52,7 @@ struct ConsoleHostOverlayView: View {
                 // Horizontal Host + Utility Cards
                 ScrollViewReader { proxy in
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 14) {
+                        HStack(spacing: 16) {
                             ForEach(Array(sessionVM.hosts.enumerated()), id: \.element.uuid) { idx, host in
                                 HostTileCard(
                                     host: host,
@@ -76,7 +76,7 @@ struct ConsoleHostOverlayView: View {
                             HostUtilityCard(
                                 title: "수동으로 PC 추가",
                                 subtitle: "IP 주소 직접 입력",
-                                systemImage: "plus.circle.fill",
+                                systemImage: "plus",
                                 isFocused: sessionVM.hostOverlayIndex == addIndex,
                                 theme: theme
                             )
@@ -101,9 +101,10 @@ struct ConsoleHostOverlayView: View {
                                 sessionVM.activateHostFromOverlay(at: netIndex)
                             }
                         }
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 10)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 14)
                     }
+                    .scrollClipDisabled(true)
                     .onChange(of: sessionVM.hostOverlayIndex) { newIdx in
                         withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
                             proxy.scrollTo(newIdx, anchor: .center)
@@ -117,7 +118,7 @@ struct ConsoleHostOverlayView: View {
                         sessionVM.activateHostFromOverlay(at: sessionVM.hostOverlayIndex)
                     }
                     if sessionVM.hostOverlayIndex < sessionVM.hosts.count {
-                        PromptHintItem(kind: .x, title: "WOL · 관리", usesPlayStation: ps, swapABXY: swap, theme: theme) {
+                        PromptHintItem(kind: .x, title: "전원 · 관리", usesPlayStation: ps, swapABXY: swap, theme: theme) {
                             sessionVM.openHostActionsInOverlay(at: sessionVM.hostOverlayIndex)
                         }
                     }
@@ -162,56 +163,75 @@ private struct HostTileCard: View {
         }
     }
 
+    private var subtitleText: String {
+        if host.state == .online && !host.isPaired {
+            return "페어링 필요"
+        }
+        if host.appCount > 0 {
+            return "앱 \(host.appCount)개 · \(host.isPaired ? "페어링됨" : "미연결")"
+        }
+        return host.activeAddress.isEmpty ? "주소 확인 중" : host.activeAddress
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
+        ZStack {
+            VStack(spacing: 7) {
+                Spacer(minLength: 14)
+
                 ZStack {
-                    Circle()
-                        .fill(stateColor.opacity(0.18))
-                        .frame(width: 38, height: 38)
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(stateColor.opacity(0.16))
+                        .frame(width: 44, height: 44)
                     Image(systemName: "desktopcomputer")
-                        .font(.system(size: 17, weight: .bold))
+                        .font(.system(size: 19, weight: .bold))
                         .foregroundColor(stateColor)
                 }
+
+                Text(host.name)
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundColor(theme.textPrimaryColor)
+                    .lineLimit(1)
+
+                Text(subtitleText)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(host.state == .online && !host.isPaired ? theme.brandAccentColor : theme.textMutedColor)
+                    .lineLimit(1)
+
+                Spacer(minLength: 4)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            // Top status & active badge
+            VStack {
+                HStack(spacing: 6) {
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(stateColor)
+                            .frame(width: 6.5, height: 6.5)
+                        Text(host.state.label)
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundColor(theme.textSecondaryColor)
+                    }
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Color.white.opacity(0.08), in: Capsule())
+
+                    Spacer()
+
+                    if isSelectedHost {
+                        Text("현재 선택")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(theme.brandAccentColor, in: Capsule())
+                    }
+                }
                 Spacer()
-                if isSelectedHost {
-                    Text("현재 선택")
-                        .font(.system(size: 9.5, weight: .bold))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(theme.brandAccentColor, in: Capsule())
-                }
             }
-
-            Spacer(minLength: 4)
-
-            Text(host.name)
-                .font(.system(size: 15, weight: .bold))
-                .foregroundColor(theme.textPrimaryColor)
-                .lineLimit(1)
-
-            HStack(spacing: 5) {
-                Circle()
-                    .fill(stateColor)
-                    .frame(width: 7, height: 7)
-                Text(host.state.label)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(theme.textSecondaryColor)
-                if host.state == .online && !host.isPaired {
-                    Text("· 페어링 필요")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(theme.brandAccentColor)
-                }
-            }
-
-            Text(host.appCount > 0 ? "앱 \(host.appCount)개 캐시됨" : (host.activeAddress.isEmpty ? "주소 확인 중" : host.activeAddress))
-                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                .foregroundColor(theme.textMutedColor)
-                .lineLimit(1)
         }
-        .padding(14)
-        .frame(width: 196, height: 146)
+        .padding(12)
+        .frame(width: 204, height: 144)
         .background(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(theme.surfaceElevatedColor)
@@ -220,8 +240,17 @@ private struct HostTileCard: View {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(isFocused ? theme.focusRingColor : theme.glassStrokeColor, lineWidth: isFocused ? 2.4 : 1)
         )
-        .scaleEffect(isFocused ? 1.05 : 1.0)
-        .shadow(color: isFocused ? theme.focusGlowColor.opacity(0.35) : .black.opacity(0.3), radius: isFocused ? 12 : 4)
+        .scaleEffect(isFocused ? 1.04 : 1.0)
+        .shadow(
+            color: Color.black.opacity(isFocused ? 0.58 : 0.30),
+            radius: isFocused ? 14 : 5,
+            y: isFocused ? 8 : 2
+        )
+        .shadow(
+            color: isFocused ? theme.focusGlowColor.opacity(0.20) : .clear,
+            radius: 7,
+            y: 0
+        )
         .animation(.spring(response: 0.25, dampingFraction: 0.85), value: isFocused)
     }
 }
@@ -234,34 +263,53 @@ private struct HostUtilityCard: View {
     let theme: ConsoleThemeDefinition
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(spacing: 8) {
+            Spacer(minLength: 4)
+
             ZStack {
-                Circle()
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(theme.brandAccentColor.opacity(0.16))
-                    .frame(width: 38, height: 38)
+                    .frame(width: 44, height: 44)
                 Image(systemName: systemImage)
-                    .font(.system(size: 17, weight: .bold))
+                    .font(.system(size: 19, weight: .bold))
                     .foregroundColor(theme.brandAccentColor)
             }
-            Spacer()
+
             Text(title)
-                .font(.system(size: 14.5, weight: .bold))
+                .font(.system(size: 14, weight: .bold))
                 .foregroundColor(theme.textPrimaryColor)
+                .multilineTextAlignment(.center)
+                .lineLimit(1)
+
             Text(subtitle)
                 .font(.system(size: 11, weight: .medium))
                 .foregroundColor(theme.textMutedColor)
+                .multilineTextAlignment(.center)
+                .lineLimit(1)
+
+            Spacer(minLength: 4)
         }
-        .padding(14)
-        .frame(width: 180, height: 146)
+        .padding(12)
+        .frame(width: 184, height: 144)
         .background(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(theme.surfaceElevatedColor.opacity(0.8))
+                .fill(theme.surfaceElevatedColor.opacity(0.84))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(isFocused ? theme.focusRingColor : theme.glassStrokeColor, lineWidth: isFocused ? 2.4 : 1)
         )
-        .scaleEffect(isFocused ? 1.05 : 1.0)
+        .scaleEffect(isFocused ? 1.04 : 1.0)
+        .shadow(
+            color: Color.black.opacity(isFocused ? 0.58 : 0.28),
+            radius: isFocused ? 14 : 5,
+            y: isFocused ? 8 : 2
+        )
+        .shadow(
+            color: isFocused ? theme.focusGlowColor.opacity(0.20) : .clear,
+            radius: 7,
+            y: 0
+        )
         .animation(.spring(response: 0.25, dampingFraction: 0.85), value: isFocused)
     }
 }

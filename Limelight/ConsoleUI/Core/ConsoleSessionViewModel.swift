@@ -63,8 +63,12 @@ final class ConsoleSessionViewModel: ObservableObject {
     @Published var settingsRowIndex: Int = 0
     @Published var isPresentingAddHostPrompt: Bool = false
     @Published var isPresentingCustomResolutionPrompt: Bool = false
-    @Published var isPresentingCustomWolURLPrompt: Bool = false
-    @Published var customWolEditingHostUUID: String? = nil
+    @Published var isPresentingCustomHostURLPrompt: Bool = false
+    @Published var customHostURLEditingKind: HostHTTPActionKind = .wol
+    @Published var customHostURLEditingHostUUID: String? = nil
+    @Published var isPresentingHostPINPrompt: Bool = false
+    @Published var hostPINEditingHostUUID: String? = nil
+    private var pendingUnlockAppCompositeKey: String? = nil
     @Published var uiSoundEnabled: Bool = ConsoleSoundEngine.shared.isEnabled
 
     // Stream launch callback wired by ConsoleRootViewController
@@ -94,7 +98,6 @@ final class ConsoleSessionViewModel: ObservableObject {
         static let recentPlayed = "console.recentPlayedTimestamps"
         static let favorites = "console.favoriteAppKeys"
         static let showHidden = "console.showHiddenApps"
-        static let customWolURLByHost = "console.customWolURLByHost"
     }
 
     init() {
@@ -271,10 +274,19 @@ final class ConsoleSessionViewModel: ObservableObject {
         }
     }
 
+    private func makeHostSnapshot(for host: TemporaryHost) -> HostSnapshot {
+        HostSnapshot(
+            host: host,
+            customWolURL: customHostURL(for: host.uuid, kind: .wol),
+            customShutdownURL: customHostURL(for: host.uuid, kind: .shutdown),
+            hasSavedPIN: ConsolePinKeychain.hasPIN(for: host.uuid)
+        )
+    }
+
     private func rebuildHostSnapshots() {
         let sorted = rawHostsByUUID.values
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-            .map { HostSnapshot(host: $0, customWolURL: customWolURL(for: $0.uuid)) }
+            .map { makeHostSnapshot(for: $0) }
         hosts = sorted
 
         if let currentUUID = selectedHost?.uuid {
@@ -286,7 +298,7 @@ final class ConsoleSessionViewModel: ObservableObject {
     func selectHost(uuid: String, autoEnter: Bool = false) {
         guard let host = rawHostsByUUID[uuid] else { return }
         UserDefaults.standard.set(host.uuid, forKey: Keys.lastHostUUID)
-        selectedHost = HostSnapshot(host: host)
+        selectedHost = makeHostSnapshot(for: host)
         previousHostStates[host.uuid] = selectedHost?.state
 
         // 0-second cached app display
@@ -465,7 +477,7 @@ final class ConsoleSessionViewModel: ObservableObject {
                 host.serverCert = serverCert
                 host.pairState = .paired
                 DataManager().update(host)
-                self.selectedHost = HostSnapshot(host: host)
+                self.selectedHost = self.makeHostSnapshot(for: host)
                 self.fetchAppsForPairedHost(host, showToastOnComplete: false)
             }
             self.pairingHost = nil
@@ -526,23 +538,23 @@ final class ConsoleSessionViewModel: ObservableObject {
         }
     }
 
-    func customWolURL(for hostUUID: String) -> String? {
-        let map = (UserDefaults.standard.dictionary(forKey: Keys.customWolURLByHost) as? [String: String]) ?? [:]
+    func customHostURL(for hostUUID: String, kind: HostHTTPActionKind) -> String? {
+        let map = (UserDefaults.standard.dictionary(forKey: kind.defaultsKey) as? [String: String]) ?? [:]
         guard let url = map[hostUUID]?.trimmingCharacters(in: .whitespacesAndNewlines), !url.isEmpty else {
             return nil
         }
         return url
     }
 
-    func setCustomWolURL(_ rawURL: String, for hostUUID: String) {
+    func setCustomHostURL(_ rawURL: String, for hostUUID: String, kind: HostHTTPActionKind) {
         let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        var map = (UserDefaults.standard.dictionary(forKey: Keys.customWolURLByHost) as? [String: String]) ?? [:]
+        var map = (UserDefaults.standard.dictionary(forKey: kind.defaultsKey) as? [String: String]) ?? [:]
 
         if trimmed.isEmpty {
             map.removeValue(forKey: hostUUID)
-            UserDefaults.standard.set(map, forKey: Keys.customWolURLByHost)
+            UserDefaults.standard.set(map, forKey: kind.defaultsKey)
             rebuildHostSnapshots()
-            showToast("HTTP WOL URL을 삭제했습니다", icon: "bolt.slash", accent: false)
+            showToast("\(kind.label)을 삭제했습니다", icon: "link.badge.minus", accent: false)
             return
         }
 
@@ -552,25 +564,63 @@ final class ConsoleSessionViewModel: ObservableObject {
               parsed.host != nil else {
             modalState = .alert(
                 title: "잘못된 URL 형식",
-                message: "http:// 또는 https://로 시작하는 올바른 WOL URL을 입력해 주세요."
+                message: "http:// 또는 https://로 시작하는 올바른 \(kind.label)을 입력해 주세요."
             )
             return
         }
 
         map[hostUUID] = trimmed
-        UserDefaults.standard.set(map, forKey: Keys.customWolURLByHost)
+        UserDefaults.standard.set(map, forKey: kind.defaultsKey)
         rebuildHostSnapshots()
-        showToast("HTTP WOL URL을 저장했습니다", icon: "bolt.fill", accent: true)
+        showToast("\(kind.label)을 저장했습니다", icon: kind.iconName, accent: true)
     }
 
-    func beginEditingCustomWolURL(for hostUUID: String? = nil) {
+    func beginEditingCustomHostURL(for hostUUID: String? = nil, kind: HostHTTPActionKind) {
         let targetUUID = hostUUID ?? selectedHost?.uuid ?? hosts.first?.uuid
         guard let targetUUID else {
             showToast("먼저 호스트 PC를 선택하거나 추가해 주세요", icon: "desktopcomputer", accent: false)
             return
         }
-        customWolEditingHostUUID = targetUUID
-        isPresentingCustomWolURLPrompt = true
+        customHostURLEditingKind = kind
+        customHostURLEditingHostUUID = targetUUID
+        isPresentingCustomHostURLPrompt = true
+    }
+
+    func beginEditingHostPIN(for hostUUID: String? = nil, pendingAppCompositeKey: String? = nil) {
+        let targetUUID = hostUUID ?? selectedHost?.uuid ?? hosts.first?.uuid
+        guard let targetUUID else {
+            showToast("먼저 호스트 PC를 선택하거나 추가해 주세요", icon: "desktopcomputer", accent: false)
+            return
+        }
+        pendingUnlockAppCompositeKey = pendingAppCompositeKey
+        hostPINEditingHostUUID = targetUUID
+        isPresentingHostPINPrompt = true
+    }
+
+    func saveHostPIN(_ rawPIN: String, for hostUUID: String) {
+        let trimmed = rawPIN.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            ConsolePinKeychain.deletePIN(for: hostUUID)
+            pendingUnlockAppCompositeKey = nil
+            rebuildHostSnapshots()
+            showToast("저장된 Windows PIN을 삭제했습니다", icon: "lock.slash.fill", accent: false)
+            return
+        }
+
+        ConsolePinKeychain.savePIN(trimmed, for: hostUUID)
+        rebuildHostSnapshots()
+        let pendingKey = pendingUnlockAppCompositeKey
+        pendingUnlockAppCompositeKey = nil
+        showToast("Windows PIN을 Keychain에 저장했습니다", icon: "lock.fill", accent: true)
+
+        if let pendingKey, let rawApp = rawAppsByKey[pendingKey], rawApp.host?.uuid == hostUUID {
+            performHeadlessUnlock(hostUUID: hostUUID, thenLaunch: rawApp)
+        }
+    }
+
+    func cancelHostPINPrompt() {
+        pendingUnlockAppCompositeKey = nil
+        isPresentingHostPINPrompt = false
     }
 
     func toggleUISoundEffects() {
@@ -580,6 +630,34 @@ final class ConsoleSessionViewModel: ObservableObject {
             ConsoleSoundEngine.shared.play(.action)
         }
         showToast(uiSoundEnabled ? "런처 UI 효과음 켜짐" : "런처 UI 효과음 꺼짐", icon: uiSoundEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill", accent: uiSoundEnabled)
+    }
+
+    private func performHostHTTPGet(
+        urlString: String,
+        hostName: String,
+        kind: HostHTTPActionKind,
+        onSuccess: (() -> Void)? = nil
+    ) {
+        guard let url = URL(string: urlString) else { return }
+        showToast("\(hostName) \(kind.actionDisplayName) 요청 전송 중...", icon: kind.iconName, accent: true)
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+        request.httpMethod = "GET"
+        URLSession.shared.dataTask(with: request) { [weak self] _, response, error in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if let error {
+                    self.showToast("\(kind.actionDisplayName) 요청 실패: \(error.localizedDescription)", icon: "exclamationmark.triangle.fill", accent: false)
+                    return
+                }
+                let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 200
+                if (200...299).contains(statusCode) {
+                    self.showToast("\(hostName) \(kind.actionDisplayName) 완료 (HTTP \(statusCode))", icon: kind.iconName, accent: true)
+                    onSuccess?()
+                } else {
+                    self.showToast("\(kind.actionDisplayName) 응답 오류 (HTTP \(statusCode))", icon: "exclamationmark.triangle.fill", accent: false)
+                }
+            }
+        }.resume()
     }
 
     func sendWakeOnLAN(to hostSnapshot: HostSnapshot? = nil) {
@@ -600,27 +678,84 @@ final class ConsoleSessionViewModel: ObservableObject {
             }
         }
 
-        if let urlString = customWolURL(for: targetSnapshot.uuid), let url = URL(string: urlString) {
-            showToast("\(rawHost.name) HTTP WOL 요청 전송 중...", icon: "bolt.fill", accent: true)
-            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
-            request.httpMethod = "GET"
-            URLSession.shared.dataTask(with: request) { [weak self] _, response, error in
-                DispatchQueue.main.async {
-                    guard let self else { return }
-                    if let error {
-                        self.showToast("HTTP WOL 요청 실패: \(error.localizedDescription)", icon: "exclamationmark.triangle.fill", accent: false)
-                        return
-                    }
-                    let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 200
-                    if (200...299).contains(statusCode) {
-                        self.showToast("\(rawHost.name) HTTP WOL 완료 (HTTP \(statusCode))", icon: "bolt.fill", accent: true)
-                    } else {
-                        self.showToast("HTTP WOL 응답 오류 (HTTP \(statusCode))", icon: "exclamationmark.triangle.fill", accent: false)
-                    }
-                }
-            }.resume()
+        if let urlString = customHostURL(for: targetSnapshot.uuid, kind: .wol) {
+            performHostHTTPGet(urlString: urlString, hostName: rawHost.name, kind: .wol)
         } else {
             showToast("\(rawHost.name)에 WOL 깨우기 신호를 전송했습니다", icon: "bolt.fill", accent: true)
+        }
+    }
+
+    func requestShutdownConfirmation(for hostSnapshot: HostSnapshot? = nil) {
+        let targetSnapshot = hostSnapshot ?? selectedHost
+        guard let targetSnapshot else { return }
+
+        guard targetSnapshot.hasCustomShutdownURL else {
+            modalState = .actionSheet(
+                title: "\(targetSnapshot.name) 원격 종료",
+                subtitle: "HTTP 종료 URL이 아직 등록되지 않았습니다",
+                items: [
+                    ConsoleModalAction(
+                        id: "setup_shutdown_url",
+                        title: "HTTP 종료 URL 설정",
+                        subtitle: "기기에만 로컬 저장됩니다",
+                        systemImage: "link",
+                        isDestructive: false,
+                        actionID: "edit_shutdown_url:\(targetSnapshot.uuid)"
+                    ),
+                    ConsoleModalAction(
+                        id: "cancel",
+                        title: "닫기",
+                        subtitle: nil,
+                        systemImage: "xmark.circle",
+                        isDestructive: false,
+                        actionID: "dismiss"
+                    )
+                ],
+                selectedIndex: 0
+            )
+            return
+        }
+
+        modalState = .actionSheet(
+            title: "\(targetSnapshot.name) 원격 종료",
+            subtitle: "확인 시 외부 HTTP 종료 요청을 전송합니다",
+            items: [
+                ConsoleModalAction(
+                    id: "confirm_shutdown",
+                    title: "지금 PC 종료하기",
+                    subtitle: targetSnapshot.maskedShutdownURLDisplay,
+                    systemImage: "power",
+                    isDestructive: true,
+                    actionID: "shutdown_confirm:\(targetSnapshot.uuid)"
+                ),
+                ConsoleModalAction(
+                    id: "cancel",
+                    title: "취소",
+                    subtitle: nil,
+                    systemImage: "xmark.circle",
+                    isDestructive: false,
+                    actionID: "dismiss"
+                )
+            ],
+            selectedIndex: 1
+        )
+    }
+
+    func sendRemoteShutdown(to hostSnapshot: HostSnapshot? = nil) {
+        let targetSnapshot = hostSnapshot ?? selectedHost
+        guard let targetSnapshot, let rawHost = rawHostsByUUID[targetSnapshot.uuid] else { return }
+
+        guard let urlString = customHostURL(for: targetSnapshot.uuid, kind: .shutdown),
+              targetSnapshot.hasCustomShutdownURL else {
+            requestShutdownConfirmation(for: targetSnapshot)
+            return
+        }
+
+        performHostHTTPGet(urlString: urlString, hostName: rawHost.name, kind: .shutdown) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) {
+                guard let self, !self.isStreamingActive, self.selectedHost?.uuid == rawHost.uuid else { return }
+                self.refreshSelectedHost(showToastOnComplete: false)
+            }
         }
     }
 
@@ -934,6 +1069,14 @@ final class ConsoleSessionViewModel: ObservableObject {
 
         var actions: [ConsoleModalAction] = [
             ConsoleModalAction(
+                id: "unlock_and_launch",
+                title: "잠금 해제 후 실행",
+                subtitle: host.hasSavedPIN ? "Desktop 화면 없이 PIN 입력 후 바로 시작" : "Windows PIN 등록 후 자동 잠금 해제",
+                systemImage: "lock.open.fill",
+                isDestructive: false,
+                actionID: "unlock_and_launch:\(app.compositeKey)"
+            ),
+            ConsoleModalAction(
                 id: "toggle_fav",
                 title: app.isFavorite ? "즐겨찾기에서 제거" : "즐겨찾기에 추가",
                 subtitle: nil,
@@ -966,6 +1109,19 @@ final class ConsoleSessionViewModel: ObservableObject {
                 actionID: "toggle_hide:\(app.compositeKey)"
             )
         )
+
+        if host.hasCustomShutdownURL {
+            actions.append(
+                ConsoleModalAction(
+                    id: "shutdown_host",
+                    title: "\(host.name) 원격 종료",
+                    subtitle: host.maskedShutdownURLDisplay,
+                    systemImage: "power",
+                    isDestructive: true,
+                    actionID: "shutdown_prompt:\(rawHost.uuid)"
+                )
+            )
+        }
 
         actions.append(
             ConsoleModalAction(
@@ -1003,6 +1159,40 @@ final class ConsoleSessionViewModel: ObservableObject {
                 )
             )
         }
+        if host.state == .online && host.hasSavedPIN {
+            actions.append(
+                ConsoleModalAction(
+                    id: "unlock_only",
+                    title: "Windows 잠금 해제 (PIN 전송)",
+                    subtitle: "Desktop 화면 없이 저장된 PIN 입력",
+                    systemImage: "lock.open.fill",
+                    isDestructive: false,
+                    actionID: "unlock_only:\(host.uuid)"
+                )
+            )
+        }
+        if host.hasCustomShutdownURL {
+            actions.append(
+                ConsoleModalAction(
+                    id: "shutdown_host",
+                    title: "호스트 PC 원격 종료",
+                    subtitle: host.maskedShutdownURLDisplay,
+                    systemImage: "power",
+                    isDestructive: true,
+                    actionID: "shutdown_prompt:\(host.uuid)"
+                )
+            )
+        }
+        actions.append(
+            ConsoleModalAction(
+                id: "edit_pin",
+                title: "Windows PIN 설정",
+                subtitle: host.hasSavedPIN ? "Keychain에 저장됨" : "미설정",
+                systemImage: "lock.fill",
+                isDestructive: false,
+                actionID: "edit_pin:\(host.uuid)"
+            )
+        )
         actions.append(
             ConsoleModalAction(
                 id: "edit_wol_url",
@@ -1011,6 +1201,16 @@ final class ConsoleSessionViewModel: ObservableObject {
                 systemImage: "link",
                 isDestructive: false,
                 actionID: "edit_wol_url:\(host.uuid)"
+            )
+        )
+        actions.append(
+            ConsoleModalAction(
+                id: "edit_shutdown_url",
+                title: "HTTP 종료 URL 설정",
+                subtitle: host.maskedShutdownURLDisplay,
+                systemImage: "link",
+                isDestructive: false,
+                actionID: "edit_shutdown_url:\(host.uuid)"
             )
         )
         actions.append(
@@ -1070,9 +1270,43 @@ final class ConsoleSessionViewModel: ObservableObject {
             }
             return
         }
+        if command.hasPrefix("shutdown_prompt:") {
+            let uuid = String(command.dropFirst("shutdown_prompt:".count))
+            if let snap = hosts.first(where: { $0.uuid == uuid }) {
+                requestShutdownConfirmation(for: snap)
+            }
+            return
+        }
+        if command.hasPrefix("shutdown_confirm:") {
+            let uuid = String(command.dropFirst("shutdown_confirm:".count))
+            if let snap = hosts.first(where: { $0.uuid == uuid }) {
+                sendRemoteShutdown(to: snap)
+            }
+            return
+        }
         if command.hasPrefix("edit_wol_url:") {
             let uuid = String(command.dropFirst("edit_wol_url:".count))
-            beginEditingCustomWolURL(for: uuid)
+            beginEditingCustomHostURL(for: uuid, kind: .wol)
+            return
+        }
+        if command.hasPrefix("edit_shutdown_url:") {
+            let uuid = String(command.dropFirst("edit_shutdown_url:".count))
+            beginEditingCustomHostURL(for: uuid, kind: .shutdown)
+            return
+        }
+        if command.hasPrefix("edit_pin:") {
+            let uuid = String(command.dropFirst("edit_pin:".count))
+            beginEditingHostPIN(for: uuid)
+            return
+        }
+        if command.hasPrefix("unlock_only:") {
+            let uuid = String(command.dropFirst("unlock_only:".count))
+            performHeadlessUnlock(hostUUID: uuid, thenLaunch: nil)
+            return
+        }
+        if command.hasPrefix("unlock_and_launch:") {
+            let key = String(command.dropFirst("unlock_and_launch:".count))
+            unlockAndLaunchApp(compositeKey: key)
             return
         }
         if command.hasPrefix("remove_host:") {
@@ -1108,6 +1342,57 @@ final class ConsoleSessionViewModel: ObservableObject {
                 performStreamLaunch(rawApp: rawApp)
             }
         }
+    }
+
+    private func unlockAndLaunchApp(compositeKey: String) {
+        guard let rawApp = rawAppsByKey[compositeKey],
+              let hostUUID = rawApp.host?.uuid else { return }
+
+        guard ConsolePinKeychain.hasPIN(for: hostUUID) else {
+            beginEditingHostPIN(for: hostUUID, pendingAppCompositeKey: compositeKey)
+            return
+        }
+        performHeadlessUnlock(hostUUID: hostUUID, thenLaunch: rawApp)
+    }
+
+    private func performHeadlessUnlock(hostUUID: String, thenLaunch nextApp: TemporaryApp?) {
+        guard let host = rawHostsByUUID[hostUUID] else { return }
+        guard let pin = ConsolePinKeychain.loadPIN(for: hostUUID), !pin.isEmpty else {
+            beginEditingHostPIN(for: hostUUID, pendingAppCompositeKey: nextApp.map { "\(hostUUID):\($0.id ?? "")" })
+            return
+        }
+
+        overlayMode = .none
+        isBusyOverlay = true
+        busyMessage = "PC 잠금 해제 연결 중..."
+
+        ConsoleStreamHelper.unlock(
+            host,
+            withPIN: pin,
+            discoveryManager: discoveryManager,
+            statusHandler: { [weak self] message in
+                self?.busyMessage = message
+            },
+            completion: { [weak self] success, errorMsg in
+                guard let self else { return }
+                self.isBusyOverlay = false
+                self.rebuildHostSnapshots()
+
+                if !success {
+                    self.modalState = .alert(
+                        title: "잠금 해제 실패",
+                        message: errorMsg ?? "PC 잠금 해제 중 오류가 발생했습니다."
+                    )
+                    return
+                }
+
+                if let nextApp {
+                    self.performStreamLaunch(rawApp: nextApp)
+                } else {
+                    self.showToast("'\(host.name)' 잠금이 해제되었습니다", icon: "lock.open.fill", accent: true)
+                }
+            }
+        )
     }
 
     private func quitRunningApp(hostUUID: String, thenLaunch nextApp: TemporaryApp?) {
@@ -1215,7 +1500,7 @@ final class ConsoleSessionViewModel: ObservableObject {
     func saveSettingsAndClose() {
         settingsState.saveToDataManager()
         overlayMode = .none
-        showToast("스트리밍 설정이 저장되었습니다", icon: "checkmark.circle.fill", accent: true)
+        showToast("설정이 저장되었습니다", icon: "checkmark.circle.fill", accent: true)
     }
 
     func applyiPhone16ProOptimalPreset() {

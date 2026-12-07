@@ -33,6 +33,8 @@ enum SettingsRowID: Equatable, Identifiable {
     case reloadCustomThemes
     case uiSoundEffects
     case customWolURL
+    case customShutdownURL
+    case windowsPin
     case showHiddenApps
 
     var id: String {
@@ -56,6 +58,8 @@ enum SettingsRowID: Equatable, Identifiable {
         case .reloadCustomThemes: return "reloadCustomThemes"
         case .uiSoundEffects: return "uiSoundEffects"
         case .customWolURL: return "customWolURL"
+        case .customShutdownURL: return "customShutdownURL"
+        case .windowsPin: return "windowsPin"
         case .showHiddenApps: return "showHiddenApps"
         }
     }
@@ -67,7 +71,7 @@ enum SettingsRowID: Equatable, Identifiable {
         case .inputAudio:
             return [.playAudioOnPC, .onscreenControls, .touchMode, .multiController, .swapABXY, .btMouse, .statsOverlay]
         case .theme:
-            return [.themeSelector, .reloadCustomThemes, .uiSoundEffects, .customWolURL, .showHiddenApps]
+            return [.themeSelector, .reloadCustomThemes, .uiSoundEffects, .customWolURL, .customShutdownURL, .windowsPin, .showHiddenApps]
         }
     }
 }
@@ -78,14 +82,20 @@ final class ConsoleInputRouter {
         sessionVM: ConsoleSessionViewModel,
         themeManager: ConsoleThemeManager
     ) {
+        if sessionVM.isBusyOverlay {
+            return
+        }
+
         // 1. Text prompt active
         if sessionVM.isPresentingAddHostPrompt ||
            sessionVM.isPresentingCustomResolutionPrompt ||
-           sessionVM.isPresentingCustomWolURLPrompt {
+           sessionVM.isPresentingCustomHostURLPrompt ||
+           sessionVM.isPresentingHostPINPrompt {
             if case .cancelOrBack = command {
                 sessionVM.isPresentingAddHostPrompt = false
                 sessionVM.isPresentingCustomResolutionPrompt = false
-                sessionVM.isPresentingCustomWolURLPrompt = false
+                sessionVM.isPresentingCustomHostURLPrompt = false
+                sessionVM.cancelHostPINPrompt()
             }
             return
         }
@@ -309,7 +319,17 @@ final class ConsoleInputRouter {
 
         case .customWolURL:
             if delta == 0 {
-                sessionVM.beginEditingCustomWolURL()
+                sessionVM.beginEditingCustomHostURL(kind: .wol)
+            }
+
+        case .customShutdownURL:
+            if delta == 0 {
+                sessionVM.beginEditingCustomHostURL(kind: .shutdown)
+            }
+
+        case .windowsPin:
+            if delta == 0 {
+                sessionVM.beginEditingHostPIN()
             }
 
         case .showHiddenApps:
@@ -332,7 +352,11 @@ final class ConsoleInputRouter {
                 adjustSetting(row: row, delta: 1, sessionVM: sessionVM, themeManager: themeManager)
             }
         case .customWolURL:
-            sessionVM.beginEditingCustomWolURL()
+            sessionVM.beginEditingCustomHostURL(kind: .wol)
+        case .customShutdownURL:
+            sessionVM.beginEditingCustomHostURL(kind: .shutdown)
+        case .windowsPin:
+            sessionVM.beginEditingHostPIN()
         default:
             adjustSetting(row: row, delta: 1, sessionVM: sessionVM, themeManager: themeManager)
         }
@@ -402,7 +426,11 @@ final class ConsoleInputRouter {
             sessionVM.refreshSelectedHost(showToastOnComplete: true)
         case .toggleSettings:
             sessionVM.overlayMode = .settings
-        case .move(.up), .move(.down):
+        case .move(.up):
+            if sessionVM.selectedHost?.state == .online {
+                sessionVM.requestShutdownConfirmation()
+            }
+        case .move(.down):
             break
         }
     }

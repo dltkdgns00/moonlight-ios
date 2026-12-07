@@ -15,7 +15,10 @@
 #import "TemporaryHost.h"
 #import "TemporarySettings.h"
 #import "StreamConfiguration.h"
+#import "StreamManager.h"
 #import "Connection.h"
+#import "ConnectionCallbacks.h"
+#import "KeyboardSupport.h"
 #import "StreamFrameViewController.h"
 #import "DataManager.h"
 #import "ControllerSupport.h"
@@ -30,6 +33,236 @@
 
 #include <Limelight.h>
 #include <math.h>
+
+@interface ConsoleHeadlessUnlockRunner : NSObject <ConnectionCallbacks>
+@property (nonatomic, strong) StreamManager *streamManager;
+@property (nonatomic, strong) NSOperationQueue *streamQueue;
+@property (nonatomic, strong) UIView *hiddenRenderView;
+@property (nonatomic, strong) NSTimer *timeoutTimer;
+@property (nonatomic, strong) TemporaryHost *host;
+@property (nonatomic, strong) DiscoveryManager *discoveryManager;
+@property (nonatomic, copy) NSString *pin;
+@property (nonatomic, copy, nullable) void (^statusHandler)(NSString *statusMessage);
+@property (nonatomic, copy) void (^completion)(BOOL success, NSString * _Nullable errorMessage);
+@property (nonatomic, assign) BOOL macroStarted;
+@property (nonatomic, assign) BOOL finished;
+@end
+
+static ConsoleHeadlessUnlockRunner *sActiveUnlockRunner = nil;
+
+@implementation ConsoleHeadlessUnlockRunner
+
+- (void)startWithConfig:(StreamConfiguration *)config {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIWindow *targetWindow = nil;
+        for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+            if ([scene isKindOfClass:[UIWindowScene class]] &&
+                scene.activationState == UISceneActivationStateForegroundActive) {
+                UIWindowScene *windowScene = (UIWindowScene *)scene;
+                for (UIWindow *window in windowScene.windows) {
+                    if (window.isKeyWindow) {
+                        targetWindow = window;
+                        break;
+                    }
+                }
+                if (targetWindow == nil) {
+                    targetWindow = windowScene.windows.firstObject;
+                }
+                if (targetWindow != nil) {
+                    break;
+                }
+            }
+        }
+
+        self.hiddenRenderView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 1280, 720)];
+        self.hiddenRenderView.alpha = 0.0;
+        self.hiddenRenderView.userInteractionEnabled = NO;
+        if (targetWindow != nil) {
+            [targetWindow insertSubview:self.hiddenRenderView atIndex:0];
+        }
+
+        [self.discoveryManager pauseDiscoveryForHost:self.host];
+
+        self.timeoutTimer = [NSTimer scheduledTimerWithTimeInterval:15.0
+                                                             target:self
+                                                           selector:@selector(handleConnectionTimeout)
+                                                           userInfo:nil
+                                                            repeats:NO];
+
+        self.streamQueue = [[NSOperationQueue alloc] init];
+        self.streamManager = [[StreamManager alloc] initWithConfig:config
+                                                        renderView:self.hiddenRenderView
+                                               connectionCallbacks:self];
+        [self.streamQueue addOperation:self.streamManager];
+    });
+}
+
+- (void)handleConnectionTimeout {
+    if (self.macroStarted || self.finished) {
+        return;
+    }
+    [self abortWithError:@"잠금 해제 연결 시간이 초과되었습니다. PC 상태를 확인해 주세요."];
+}
+
+- (void)abortWithError:(NSString *)message {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self.finished) {
+            return;
+        }
+        self.finished = YES;
+        [self.timeoutTimer invalidate];
+        self.timeoutTimer = nil;
+        [self.streamManager stopStream];
+
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.85 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [self.hiddenRenderView removeFromSuperview];
+            self.hiddenRenderView = nil;
+            [self.discoveryManager resumeDiscoveryForHost:self.host];
+            void (^cb)(BOOL, NSString *) = self.completion;
+            self.completion = nil;
+            self.statusHandler = nil;
+            sActiveUnlockRunner = nil;
+            if (cb) {
+                cb(NO, message);
+            }
+        });
+    });
+}
+
+- (void)completeSuccess {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self.finished) {
+            return;
+        }
+        self.finished = YES;
+        [self.timeoutTimer invalidate];
+        self.timeoutTimer = nil;
+        [self.hiddenRenderView removeFromSuperview];
+        self.hiddenRenderView = nil;
+        [self.discoveryManager resumeDiscoveryForHost:self.host];
+        void (^cb)(BOOL, NSString *) = self.completion;
+        self.completion = nil;
+        self.statusHandler = nil;
+        sActiveUnlockRunner = nil;
+        if (cb) {
+            cb(YES, nil);
+        }
+    });
+}
+
+- (void)sendKeyCode:(short)keyCode modifiers:(char)modifier modifierKeycode:(short)modifierKeycode {
+    if (modifier != 0) {
+        LiSendKeyboardEvent(modifierKeycode, KEY_ACTION_DOWN, modifier);
+    }
+    LiSendKeyboardEvent2(keyCode, KEY_ACTION_DOWN, modifier, SS_KBE_FLAG_NON_NORMALIZED);
+    usleep(55 * 1000);
+    LiSendKeyboardEvent2(keyCode, KEY_ACTION_UP, modifier, SS_KBE_FLAG_NON_NORMALIZED);
+    if (modifier != 0) {
+        LiSendKeyboardEvent(modifierKeycode, KEY_ACTION_UP, modifier);
+    }
+}
+
+- (void)runPinMacro {
+    NSString *pinCopy = [self.pin copy];
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
+        // Let lock screen settle, then tap Space to reveal PIN field
+        usleep(450 * 1000);
+        [self sendKeyCode:0x20 modifiers:0 modifierKeycode:0];
+        usleep(750 * 1000);
+
+        for (NSUInteger i = 0; i < pinCopy.length; i++) {
+            unichar ch = [pinCopy characterAtIndex:i];
+            struct KeyEvent ev = [KeyboardSupport translateKeyEvent:ch withModifierFlags:0];
+            if (ev.keycode != 0) {
+                [self sendKeyCode:(short)ev.keycode modifiers:(char)ev.modifier modifierKeycode:(short)ev.modifierKeycode];
+            } else {
+                NSString *single = [pinCopy substringWithRange:NSMakeRange(i, 1)];
+                const char *utf8 = [single UTF8String];
+                if (utf8 != NULL) {
+                    LiSendUtf8TextEvent(utf8, (int)strlen(utf8));
+                }
+            }
+            usleep(45 * 1000);
+        }
+
+        usleep(150 * 1000);
+        // Press Enter to submit PIN
+        [self sendKeyCode:0x0D modifiers:0 modifierKeycode:0];
+        usleep(1600 * 1000);
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (self.finished) {
+                return;
+            }
+            if (self.statusHandler) {
+                self.statusHandler(@"데스크톱 세션 정리 중...");
+            }
+            [self.streamManager stopStream];
+
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.85 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                [ConsoleStreamHelper quitRunningAppForHost:self.host
+                                          discoveryManager:self.discoveryManager
+                                                completion:^(BOOL quitSuccess, NSString * _Nullable quitError) {
+                    if (!quitSuccess) {
+                        [self abortWithError:quitError ?: @"잠금 해제 후 Desktop 세션을 종료하지 못했습니다."];
+                        return;
+                    }
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                        [self completeSuccess];
+                    });
+                }];
+            });
+        });
+    });
+}
+
+#pragma mark - ConnectionCallbacks
+
+- (void)connectionStarted {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self.macroStarted || self.finished) {
+            return;
+        }
+        self.macroStarted = YES;
+        [self.timeoutTimer invalidate];
+        self.timeoutTimer = nil;
+        if (self.statusHandler) {
+            self.statusHandler(@"PIN 입력 전송 중...");
+        }
+        [self runPinMacro];
+    });
+}
+
+- (void)connectionTerminated:(int)errorCode {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self.macroStarted || self.finished) {
+            return;
+        }
+        [self abortWithError:[NSString stringWithFormat:@"잠금 해제 중 연결이 종료되었습니다 (코드: %d)", errorCode]];
+    });
+}
+
+- (void)stageStarting:(const char *)stageName {}
+- (void)stageComplete:(const char *)stageName {}
+
+- (void)stageFailed:(const char *)stageName withError:(int)errorCode portTestFlags:(int)portTestFlags {
+    NSString *stage = stageName != NULL ? [NSString stringWithUTF8String:stageName] : @"connect";
+    [self abortWithError:[NSString stringWithFormat:@"잠금 해제 연결 실패 (%@: %d)", stage, errorCode]];
+}
+
+- (void)launchFailed:(NSString *)message {
+    [self abortWithError:message ?: @"Desktop 세션 실행에 실패했습니다."];
+}
+
+- (void)rumble:(unsigned short)controllerNumber lowFreqMotor:(unsigned short)lowFreqMotor highFreqMotor:(unsigned short)highFreqMotor {}
+- (void)connectionStatusUpdate:(int)status {}
+- (void)setHdrMode:(bool)enabled {}
+- (void)rumbleTriggers:(uint16_t)controllerNumber leftTrigger:(uint16_t)leftTrigger rightTrigger:(uint16_t)rightTrigger {}
+- (void)setMotionEventState:(uint16_t)controllerNumber motionType:(uint8_t)motionType reportRateHz:(uint16_t)reportRateHz {}
+- (void)setControllerLed:(uint16_t)controllerNumber r:(uint8_t)r g:(uint8_t)g b:(uint8_t)b {}
+- (void)videoContentShown {}
+
+@end
 
 @implementation ConsoleStreamHelper
 
@@ -338,6 +571,83 @@
             });
         }
     });
+}
+
++ (void)unlockHost:(TemporaryHost *)host
+           withPIN:(NSString *)pin
+  discoveryManager:(DiscoveryManager *)discMan
+     statusHandler:(void (^ _Nullable)(NSString *statusMessage))statusHandler
+        completion:(void (^)(BOOL success, NSString * _Nullable errorMessage))completion {
+    if (pin.length == 0) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            completion(NO, @"저장된 Windows PIN이 없습니다.");
+        });
+        return;
+    }
+    if (sActiveUnlockRunner != nil) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            completion(NO, @"이미 잠금 해제 작업이 진행 중입니다.");
+        });
+        return;
+    }
+
+    TemporaryApp *desktopApp = nil;
+    for (TemporaryApp *candidate in host.appList) {
+        if ([candidate.name.lowercaseString isEqualToString:@"desktop"]) {
+            desktopApp = candidate;
+            break;
+        }
+    }
+    if (desktopApp == nil) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            completion(NO, @"호스트에서 Desktop 앱을 찾을 수 없습니다. Sunshine 앱 목록을 확인해 주세요.");
+        });
+        return;
+    }
+
+    if (host.currentGame != nil &&
+        ![host.currentGame isEqualToString:@"0"] &&
+        ![host.currentGame isEqualToString:desktopApp.id]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            completion(NO, @"현재 다른 게임이 실행 중입니다. 먼저 실행 중인 게임을 종료해 주세요.");
+        });
+        return;
+    }
+
+    StreamConfiguration *config = [[StreamConfiguration alloc] init];
+    config.host = host.activeAddress;
+    config.httpsPort = host.httpsPort;
+    config.appID = desktopApp.id;
+    config.appName = desktopApp.name;
+    config.serverCert = host.serverCert;
+    config.width = 1280;
+    config.height = 720;
+    config.frameRate = 60;
+    config.bitRate = 4000;
+    config.optimizeGameSettings = NO;
+    config.playAudioOnPC = YES;
+    config.useFramePacing = NO;
+    config.swapABXYButtons = NO;
+    config.multiController = NO;
+    config.gamepadMask = 0;
+    config.audioConfiguration = AUDIO_CONFIGURATION_STEREO;
+    config.serverCodecModeSupport = host.serverCodecModeSupport;
+    config.supportedVideoFormats = VIDEO_FORMAT_H264;
+
+    ConsoleHeadlessUnlockRunner *runner = [[ConsoleHeadlessUnlockRunner alloc] init];
+    runner.host = host;
+    runner.discoveryManager = discMan;
+    runner.pin = pin;
+    runner.statusHandler = statusHandler;
+    runner.completion = completion;
+    sActiveUnlockRunner = runner;
+
+    if (statusHandler) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            statusHandler(@"PC 잠금 해제 연결 중...");
+        });
+    }
+    [runner startWithConfig:config];
 }
 
 + (void)runNetworkTestWithCompletion:(void (^)(BOOL blocked, BOOL inconclusive, NSString *message))completion {

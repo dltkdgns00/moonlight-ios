@@ -9,7 +9,7 @@ import SwiftUI
 
 struct ControllerButtonGlyph: View {
     enum ButtonKind {
-        case a, b, x, y, l1, r1, menu
+        case a, b, x, y, l1, r1, menu, dpadUp
     }
 
     let kind: ButtonKind
@@ -34,6 +34,7 @@ struct ControllerButtonGlyph: View {
         case .l1: return "l1.rectangle.roundedbottom.fill"
         case .r1: return "r1.rectangle.roundedbottom.fill"
         case .menu: return "line.3.horizontal.circle.fill"
+        case .dpadUp: return "dpad.up.filled"
         }
     }
 
@@ -56,7 +57,7 @@ struct ControllerButtonGlyph: View {
                 .foregroundStyle(Color.white, badgeFill)
                 .font(.system(size: isWide ? 16 : 18, weight: .semibold))
 
-            if !isWide {
+            if !isWide && kind != .dpadUp {
                 Image(systemName: "circle")
                     .font(.system(size: 18, weight: .light))
                     .foregroundStyle(Color.white.opacity(kind == .a ? 0.22 : 0.30))

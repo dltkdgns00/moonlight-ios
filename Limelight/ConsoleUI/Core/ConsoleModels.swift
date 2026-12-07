@@ -6,8 +6,69 @@
 //
 
 import Foundation
+import Security
 import SwiftUI
 import UIKit
+
+enum ConsolePinKeychain {
+    private static let service = "kr.sldev.moonlight.hostpin"
+
+    static func hasPIN(for hostUUID: String) -> Bool {
+        guard let pin = loadPIN(for: hostUUID) else { return false }
+        return !pin.isEmpty
+    }
+
+    static func loadPIN(for hostUUID: String) -> String? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: hostUUID,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var result: AnyObject?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        guard status == errSecSuccess,
+              let data = result as? Data,
+              let pin = String(data: data, encoding: .utf8),
+              !pin.isEmpty else {
+            return nil
+        }
+        return pin
+    }
+
+    static func savePIN(_ pin: String, for hostUUID: String) {
+        if pin.isEmpty {
+            deletePIN(for: hostUUID)
+            return
+        }
+        guard let data = pin.data(using: .utf8) else { return }
+        let baseQuery: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: hostUUID
+        ]
+        let attributes: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        ]
+        let status = SecItemUpdate(baseQuery as CFDictionary, attributes as CFDictionary)
+        if status == errSecItemNotFound {
+            var addQuery = baseQuery
+            addQuery.merge(attributes) { _, new in new }
+            SecItemAdd(addQuery as CFDictionary, nil)
+        }
+    }
+
+    static func deletePIN(for hostUUID: String) {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: hostUUID
+        ]
+        SecItemDelete(query as CFDictionary)
+    }
+}
 
 enum LibraryFilterTab: String, CaseIterable, Identifiable {
     case all = "전체"
@@ -47,6 +108,59 @@ enum HostPairStatus: Equatable {
     case paired
 }
 
+enum HostHTTPActionKind: Equatable {
+    case wol
+    case shutdown
+
+    var defaultsKey: String {
+        switch self {
+        case .wol: return "console.customWolURLByHost"
+        case .shutdown: return "console.customShutdownURLByHost"
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .wol: return "HTTP WOL URL"
+        case .shutdown: return "HTTP 종료 URL"
+        }
+    }
+
+    var promptTitle: String {
+        "\(label) 설정"
+    }
+
+    var promptPlaceholder: String {
+        switch self {
+        case .wol: return "https://example.com/wol?token=..."
+        case .shutdown: return "https://example.com/off?token=..."
+        }
+    }
+
+    var promptMessage: String {
+        switch self {
+        case .wol:
+            return "PC가 꺼져 있을 때 X 버튼으로 호출할 HTTP WOL URL을 입력해 주세요. (기기에만 로컬 저장됩니다)"
+        case .shutdown:
+            return "원격으로 PC를 끌 때 호출할 HTTP 종료 URL을 입력해 주세요. (기기에만 로컬 저장됩니다)"
+        }
+    }
+
+    var actionDisplayName: String {
+        switch self {
+        case .wol: return "HTTP WOL"
+        case .shutdown: return "HTTP 원격 종료"
+        }
+    }
+
+    var iconName: String {
+        switch self {
+        case .wol: return "bolt.fill"
+        case .shutdown: return "power"
+        }
+    }
+}
+
 struct HostSnapshot: Identifiable, Equatable {
     let uuid: String
     let name: String
@@ -58,6 +172,8 @@ struct HostSnapshot: Identifiable, Equatable {
     let appCount: Int
     let isNvidia: Bool
     let customWolURL: String?
+    let customShutdownURL: String?
+    let hasSavedPIN: Bool
 
     var id: String { uuid }
 
@@ -72,8 +188,8 @@ struct HostSnapshot: Identifiable, Equatable {
         return true
     }
 
-    var hasCustomWolURL: Bool {
-        guard let raw = customWolURL?.trimmingCharacters(in: .whitespacesAndNewlines),
+    private static func isValidHTTPURL(_ rawValue: String?) -> Bool {
+        guard let raw = rawValue?.trimmingCharacters(in: .whitespacesAndNewlines),
               !raw.isEmpty,
               let url = URL(string: raw),
               let scheme = url.scheme?.lowercased(),
@@ -84,12 +200,8 @@ struct HostSnapshot: Identifiable, Equatable {
         return true
     }
 
-    var canWakeOnLAN: Bool {
-        hasValidMAC || hasCustomWolURL
-    }
-
-    var maskedWolURLDisplay: String {
-        guard let raw = customWolURL?.trimmingCharacters(in: .whitespacesAndNewlines),
+    private static func maskedHTTPURLDisplay(_ rawValue: String?) -> String {
+        guard let raw = rawValue?.trimmingCharacters(in: .whitespacesAndNewlines),
               !raw.isEmpty else {
             return "미설정"
         }
@@ -104,7 +216,27 @@ struct HostSnapshot: Identifiable, Equatable {
         return components.string ?? raw
     }
 
-    init(host: TemporaryHost, customWolURL: String? = nil) {
+    var hasCustomWolURL: Bool {
+        Self.isValidHTTPURL(customWolURL)
+    }
+
+    var hasCustomShutdownURL: Bool {
+        Self.isValidHTTPURL(customShutdownURL)
+    }
+
+    var canWakeOnLAN: Bool {
+        hasValidMAC || hasCustomWolURL
+    }
+
+    var maskedWolURLDisplay: String {
+        Self.maskedHTTPURLDisplay(customWolURL)
+    }
+
+    var maskedShutdownURLDisplay: String {
+        Self.maskedHTTPURLDisplay(customShutdownURL)
+    }
+
+    init(host: TemporaryHost, customWolURL: String? = nil, customShutdownURL: String? = nil, hasSavedPIN: Bool = false) {
         self.uuid = host.uuid
         self.name = host.name
         switch host.state {
@@ -129,6 +261,8 @@ struct HostSnapshot: Identifiable, Equatable {
         self.appCount = host.appList.count
         self.isNvidia = host.isNvidiaServerSoftware
         self.customWolURL = customWolURL
+        self.customShutdownURL = customShutdownURL
+        self.hasSavedPIN = hasSavedPIN
     }
 }
 
