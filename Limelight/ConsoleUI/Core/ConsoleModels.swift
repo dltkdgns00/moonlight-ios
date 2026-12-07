@@ -1,0 +1,377 @@
+//
+//  ConsoleModels.swift
+//  Moonlight
+//
+//  State models for the Backbone Moonlight console launcher.
+//
+
+import Foundation
+import SwiftUI
+import UIKit
+
+enum LibraryFilterTab: String, CaseIterable, Identifiable {
+    case all = "전체"
+    case recent = "최근 플레이"
+    case favorites = "즐겨찾기"
+    case hidden = "숨긴 게임"
+
+    var id: String { rawValue }
+
+    var systemImage: String {
+        switch self {
+        case .all: return "square.grid.2x2.fill"
+        case .recent: return "clock.fill"
+        case .favorites: return "star.fill"
+        case .hidden: return "eye.slash.fill"
+        }
+    }
+}
+
+enum HostConnectionState: Equatable {
+    case unknown
+    case offline
+    case online
+
+    var label: String {
+        switch self {
+        case .unknown: return "연결 확인 중"
+        case .offline: return "오프라인"
+        case .online: return "온라인"
+        }
+    }
+}
+
+enum HostPairStatus: Equatable {
+    case unknown
+    case unpaired
+    case paired
+}
+
+struct HostSnapshot: Identifiable, Equatable {
+    let uuid: String
+    let name: String
+    let state: HostConnectionState
+    let pairStatus: HostPairStatus
+    let activeAddress: String
+    let mac: String?
+    let currentGameID: String?
+    let appCount: Int
+    let isNvidia: Bool
+    let customWolURL: String?
+
+    var id: String { uuid }
+
+    var isOnline: Bool { state == .online }
+    var isPaired: Bool { pairStatus == .paired }
+    var hasValidMAC: Bool {
+        guard let mac = mac?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !mac.isEmpty,
+              mac != "00:00:00:00:00:00" else {
+            return false
+        }
+        return true
+    }
+
+    var hasCustomWolURL: Bool {
+        guard let raw = customWolURL?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty,
+              let url = URL(string: raw),
+              let scheme = url.scheme?.lowercased(),
+              (scheme == "http" || scheme == "https"),
+              url.host != nil else {
+            return false
+        }
+        return true
+    }
+
+    var canWakeOnLAN: Bool {
+        hasValidMAC || hasCustomWolURL
+    }
+
+    var maskedWolURLDisplay: String {
+        guard let raw = customWolURL?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else {
+            return "미설정"
+        }
+        guard var components = URLComponents(string: raw) else {
+            return "설정됨"
+        }
+        if let items = components.queryItems, !items.isEmpty {
+            components.queryItems = items.map { item in
+                URLQueryItem(name: item.name, value: "••••")
+            }
+        }
+        return components.string ?? raw
+    }
+
+    init(host: TemporaryHost, customWolURL: String? = nil) {
+        self.uuid = host.uuid
+        self.name = host.name
+        switch host.state {
+        case .online:
+            self.state = .online
+        case .offline:
+            self.state = .offline
+        default:
+            self.state = .unknown
+        }
+        switch host.pairState {
+        case .paired:
+            self.pairStatus = .paired
+        case .unpaired:
+            self.pairStatus = .unpaired
+        default:
+            self.pairStatus = .unknown
+        }
+        self.activeAddress = host.activeAddress ?? host.localAddress ?? host.address ?? host.externalAddress ?? ""
+        self.mac = host.mac
+        self.currentGameID = host.currentGame
+        self.appCount = host.appList.count
+        self.isNvidia = host.isNvidiaServerSoftware
+        self.customWolURL = customWolURL
+    }
+}
+
+struct AppItem: Identifiable, Equatable {
+    let id: String
+    let name: String
+    let hostUUID: String
+    let hdrSupported: Bool
+    let isHidden: Bool
+    let isRunning: Bool
+    let isFavorite: Bool
+    let lastPlayedAt: TimeInterval
+
+    var compositeKey: String { "\(hostUUID):\(id)" }
+}
+
+enum ConsoleOverlayMode: Equatable {
+    case none
+    case hostSwitcher
+    case settings
+}
+
+struct ConsoleModalAction: Identifiable, Equatable {
+    let id: String
+    let title: String
+    let subtitle: String?
+    let systemImage: String
+    let isDestructive: Bool
+    let actionID: String
+
+    static func == (lhs: ConsoleModalAction, rhs: ConsoleModalAction) -> Bool {
+        lhs.id == rhs.id &&
+        lhs.title == rhs.title &&
+        lhs.subtitle == rhs.subtitle &&
+        lhs.isDestructive == rhs.isDestructive &&
+        lhs.actionID == rhs.actionID
+    }
+}
+
+enum ConsoleModalState: Equatable {
+    case actionSheet(title: String, subtitle: String?, items: [ConsoleModalAction], selectedIndex: Int)
+    case pairingPIN(hostName: String, pin: String)
+    case alert(title: String, message: String)
+}
+
+struct ConsoleToast: Identifiable, Equatable {
+    let id = UUID()
+    let message: String
+    let systemImage: String
+    let isAccent: Bool
+}
+
+enum SettingsCategory: String, CaseIterable, Identifiable {
+    case video = "비디오 & 화질"
+    case inputAudio = "입력 & 오디오"
+    case theme = "테마 & 콘솔"
+
+    var id: String { rawValue }
+}
+
+struct ConsoleSettingsState: Equatable {
+    static let bitrateTableKbps: [Int] = [
+        500, 1000, 1500, 2000, 2500, 3000, 4000, 5000, 6000, 7000,
+        8000, 9000, 10000, 12000, 15000, 18000, 20000, 30000, 40000,
+        50000, 60000, 70000, 80000, 100000, 120000, 150000
+    ]
+
+    enum ResolutionPreset: Int, CaseIterable, Identifiable {
+        case r360p = 0
+        case r720p = 1
+        case r1080p = 2
+        case r4K = 3
+        case safeArea = 4
+        case fullScreen = 5
+        case custom = 6
+
+        var id: Int { rawValue }
+
+        var label: String {
+            switch self {
+            case .r360p: return "360p"
+            case .r720p: return "720p"
+            case .r1080p: return "1080p"
+            case .r4K: return "4K"
+            case .safeArea: return "Safe Area"
+            case .fullScreen: return "Full"
+            case .custom: return "Custom"
+            }
+        }
+    }
+
+    enum CodecChoice: UInt32, CaseIterable, Identifiable {
+        case auto = 0
+        case h264 = 1
+        case hevc = 2
+        case av1 = 3
+
+        var id: UInt32 { rawValue }
+
+        var label: String {
+            switch self {
+            case .auto: return "Auto"
+            case .h264: return "H.264"
+            case .hevc: return "HEVC"
+            case .av1: return "AV1"
+            }
+        }
+    }
+
+    var width: Int
+    var height: Int
+    var resolutionPreset: ResolutionPreset
+    var framerate: Int
+    var bitrateKbps: Int
+    var preferredCodec: CodecChoice
+    var enableHdr: Bool
+    var useFramePacing: Bool
+    var optimizeGames: Bool
+    var playAudioOnPC: Bool
+    var multiController: Bool
+    var swapABXYButtons: Bool
+    var onscreenControls: Int
+    var absoluteTouchMode: Bool
+    var btMouseSupport: Bool
+    var statsOverlay: Bool
+    var audioConfig: Int
+
+    static func screenMetrics() -> (safeWidth: Int, fullWidth: Int, fullHeight: Int) {
+        let window = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap { $0.windows }
+            .first(where: { $0.isKeyWindow })
+            ?? UIApplication.shared.connectedScenes
+                .compactMap { $0 as? UIWindowScene }
+                .first?.windows.first
+        let scale = window?.screen.scale ?? UIScreen.main.scale
+        let bounds = window?.bounds ?? UIScreen.main.bounds
+        let landscapeW = max(bounds.width, bounds.height)
+        let landscapeH = min(bounds.width, bounds.height)
+        let insets = window?.safeAreaInsets ?? .zero
+        let horizontalInset = max(insets.left + insets.right, insets.top + insets.bottom)
+        let safeW = Int(round((landscapeW - (landscapeW == bounds.width ? insets.left + insets.right : horizontalInset)) * scale))
+        let fullW = Int(round(landscapeW * scale))
+        let fullH = Int(round(landscapeH * scale))
+        return (max(safeW, 640), max(fullW, 640), max(fullH, 360))
+    }
+
+    static func dimensions(for preset: ResolutionPreset, customWidth: Int, customHeight: Int) -> (Int, Int) {
+        let screen = screenMetrics()
+        switch preset {
+        case .r360p: return (640, 360)
+        case .r720p: return (1280, 720)
+        case .r1080p: return (1920, 1080)
+        case .r4K: return (3840, 2160)
+        case .safeArea: return (screen.safeWidth, screen.fullHeight)
+        case .fullScreen: return (screen.fullWidth, screen.fullHeight)
+        case .custom: return (max(customWidth, 256), max(customHeight, 256))
+        }
+    }
+
+    static func loadFromDataManager() -> ConsoleSettingsState {
+        let settings = DataManager().getSettings()!
+        let width = settings.width.intValue
+        let height = settings.height.intValue
+        let screen = screenMetrics()
+
+        let preset: ResolutionPreset
+        if width == 640 && height == 360 { preset = .r360p }
+        else if width == 1280 && height == 720 { preset = .r720p }
+        else if width == 1920 && height == 1080 { preset = .r1080p }
+        else if width == 3840 && height == 2160 { preset = .r4K }
+        else if width == screen.safeWidth && height == screen.fullHeight { preset = .safeArea }
+        else if width == screen.fullWidth && height == screen.fullHeight { preset = .fullScreen }
+        else { preset = .custom }
+
+        let rawCodec = ConsoleStreamHelper.preferredCodec(for: settings)
+        let codec = CodecChoice(rawValue: rawCodec) ?? .auto
+
+        let rawBitrate = settings.bitrate.intValue
+        let snappedBitrate = bitrateTableKbps.first(where: { rawBitrate <= $0 }) ?? bitrateTableKbps.last ?? 20000
+
+        return ConsoleSettingsState(
+            width: width,
+            height: height,
+            resolutionPreset: preset,
+            framerate: settings.framerate.intValue,
+            bitrateKbps: snappedBitrate,
+            preferredCodec: codec,
+            enableHdr: settings.enableHdr,
+            useFramePacing: settings.useFramePacing,
+            optimizeGames: settings.optimizeGames,
+            playAudioOnPC: settings.playAudioOnPC,
+            multiController: settings.multiController,
+            swapABXYButtons: settings.swapABXYButtons,
+            onscreenControls: settings.onscreenControls.intValue,
+            absoluteTouchMode: settings.absoluteTouchMode,
+            btMouseSupport: settings.btMouseSupport,
+            statsOverlay: settings.statsOverlay,
+            audioConfig: settings.audioConfig.intValue
+        )
+    }
+
+    func saveToDataManager() {
+        DataManager().saveSettings(
+            withBitrate: bitrateKbps,
+            framerate: framerate,
+            height: height,
+            width: width,
+            audioConfig: max(audioConfig, 2),
+            onscreenControls: onscreenControls,
+            optimizeGames: optimizeGames,
+            multiController: multiController,
+            swapABXYButtons: swapABXYButtons,
+            audioOnPC: playAudioOnPC,
+            preferredCodec: preferredCodec.rawValue,
+            useFramePacing: useFramePacing,
+            enableHdr: enableHdr,
+            btMouseSupport: btMouseSupport,
+            absoluteTouchMode: absoluteTouchMode,
+            statsOverlay: statsOverlay
+        )
+    }
+
+    var compactSummaryText: String {
+        let resText: String
+        switch resolutionPreset {
+        case .r360p, .r720p, .r1080p, .r4K, .fullScreen, .safeArea:
+            resText = resolutionPreset.label
+        case .custom:
+            resText = "\(width)×\(height)"
+        }
+        var parts = [resText, "\(framerate)FPS"]
+        if enableHdr && ConsoleStreamHelper.supportsHDR10() {
+            parts.append("HDR")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    var bitrateDisplayText: String {
+        let mbps = Double(bitrateKbps) / 1000.0
+        if mbps.truncatingRemainder(dividingBy: 1.0) == 0 {
+            return String(format: "%.0f Mbps", mbps)
+        }
+        return String(format: "%.1f Mbps", mbps)
+    }
+}
