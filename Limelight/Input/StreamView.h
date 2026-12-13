@@ -32,6 +32,10 @@
 
 #if !TARGET_OS_TV
 - (void) updateCursorLocation:(CGPoint)location isMouse:(BOOL)isMouse;
+- (void) toggleSoftKeyboard;
+- (BOOL) isSoftKeyboardVisible;
+- (void) sendTextInput:(NSString *)text pressReturn:(BOOL)pressReturn;
+- (OnScreenControlsLevel) cycleOnScreenControlsLevel;
 #endif
 
 @end

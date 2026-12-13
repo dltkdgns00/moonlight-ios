@@ -188,7 +188,8 @@ static ConsoleHeadlessUnlockRunner *sActiveUnlockRunner = nil;
         usleep(150 * 1000);
         // Press Enter to submit PIN
         [self sendKeyCode:0x0D modifiers:0 modifierKeycode:0];
-        usleep(1600 * 1000);
+        // Allow Windows LogonUI -> user desktop display mode restoration to settle
+        usleep(2400 * 1000);
 
         dispatch_async(dispatch_get_main_queue(), ^{
             if (self.finished) {
@@ -199,7 +200,7 @@ static ConsoleHeadlessUnlockRunner *sActiveUnlockRunner = nil;
             }
             [self.streamManager stopStream];
 
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.85 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.95 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                 [ConsoleStreamHelper quitRunningAppForHost:self.host
                                           discoveryManager:self.discoveryManager
                                                 completion:^(BOOL quitSuccess, NSString * _Nullable quitError) {
@@ -207,7 +208,8 @@ static ConsoleHeadlessUnlockRunner *sActiveUnlockRunner = nil;
                         [self abortWithError:quitError ?: @"잠금 해제 후 Desktop 세션을 종료하지 못했습니다."];
                         return;
                     }
-                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                    // Give Sunshine + display driver extra settle time so the next launch keeps full resolution
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                         [self completeSuccess];
                     });
                 }];
@@ -614,25 +616,21 @@ static ConsoleHeadlessUnlockRunner *sActiveUnlockRunner = nil;
         return;
     }
 
-    StreamConfiguration *config = [[StreamConfiguration alloc] init];
-    config.host = host.activeAddress;
-    config.httpsPort = host.httpsPort;
-    config.appID = desktopApp.id;
-    config.appName = desktopApp.name;
-    config.serverCert = host.serverCert;
-    config.width = 1280;
-    config.height = 720;
-    config.frameRate = 60;
-    config.bitRate = 4000;
+    StreamConfiguration *config = [ConsoleStreamHelper buildStreamConfigurationForApp:desktopApp];
+    if (config == nil) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            completion(NO, @"스트림 설정을 생성하지 못했습니다.");
+        });
+        return;
+    }
+    // Keep user's configured resolution/FPS/codec to avoid 800x400 fallback on next game launch;
+    // only disable audio playback/pacing/controller passthrough for headless unlock.
     config.optimizeGameSettings = NO;
     config.playAudioOnPC = YES;
     config.useFramePacing = NO;
     config.swapABXYButtons = NO;
     config.multiController = NO;
     config.gamepadMask = 0;
-    config.audioConfiguration = AUDIO_CONFIGURATION_STEREO;
-    config.serverCodecModeSupport = host.serverCodecModeSupport;
-    config.supportedVideoFormats = VIDEO_FORMAT_H264;
 
     ConsoleHeadlessUnlockRunner *runner = [[ConsoleHeadlessUnlockRunner alloc] init];
     runner.host = host;

@@ -70,6 +70,10 @@ final class ConsoleSessionViewModel: ObservableObject {
     @Published var hostPINEditingHostUUID: String? = nil
     private var pendingUnlockAppCompositeKey: String? = nil
     @Published var uiSoundEnabled: Bool = ConsoleSoundEngine.shared.isEnabled
+    @Published private(set) var wakingHostUUID: String? = nil
+    @Published private(set) var wakingElapsedSeconds: Int = 0
+    @Published private(set) var pendingAutoLaunchAppKey: String? = nil
+    @Published private(set) var pendingAutoLaunchAppName: String? = nil
 
     // Stream launch callback wired by ConsoleRootViewController
     var onLaunchStream: ((StreamConfiguration) -> Void)?
@@ -86,10 +90,12 @@ final class ConsoleSessionViewModel: ObservableObject {
     private let boxArtCache = NSCache<NSString, UIImage>()
     private let ambientColorCache = NSCache<NSString, UIColor>()
     private var stateSyncTimer: Timer?
+    private var wakingTimer: Timer?
     private var toastDismissWorkItem: DispatchWorkItem?
     private var isBackgrounded: Bool = false
     private var isStreamingActive: Bool = false
     private var previousHostStates: [String: HostConnectionState] = [:]
+    private var autoLaunchOnSyncKeyByHost: [String: String] = [:]
 
     // MARK: - UserDefaults Keys
     private enum Keys {
@@ -245,7 +251,17 @@ final class ConsoleSessionViewModel: ObservableObject {
            let previous = previousHostStates[active.uuid],
            previous != .online,
            active.state == .online {
-            showToast("'\(active.name)' PC가 온라인 상태가 되었습니다", icon: "checkmark.circle.fill", accent: true)
+            let wasWaking = (wakingHostUUID == active.uuid)
+            let queuedAppKey = wasWaking ? pendingAutoLaunchAppKey : nil
+            if wasWaking {
+                stopWakingTracker()
+            }
+            if let queuedAppKey {
+                autoLaunchOnSyncKeyByHost[active.uuid] = queuedAppKey
+                showToast("'\(active.name)' 부팅 완료 · 게임 자동 실행 준비 중", icon: "checkmark.circle.fill", accent: true)
+            } else {
+                showToast("'\(active.name)' PC가 온라인 상태가 되었습니다", icon: "checkmark.circle.fill", accent: true)
+            }
             refreshSelectedHost(showToastOnComplete: false)
         }
 
@@ -402,7 +418,9 @@ final class ConsoleSessionViewModel: ObservableObject {
                 self.appAssetManager.stopRetrieving()
                 self.appAssetManager.retrieveAssets(from: host)
             }
-            if showToastOnComplete {
+            if let queuedKey = self.autoLaunchOnSyncKeyByHost.removeValue(forKey: host.uuid) {
+                self.performAutoLaunchAfterWake(hostUUID: host.uuid, compositeKey: queuedKey)
+            } else if showToastOnComplete {
                 self.showToast("라이브러리를 최신 상태로 업데이트했습니다", icon: "checkmark.circle.fill", accent: true)
             }
         }
@@ -660,7 +678,7 @@ final class ConsoleSessionViewModel: ObservableObject {
         }.resume()
     }
 
-    func sendWakeOnLAN(to hostSnapshot: HostSnapshot? = nil) {
+    func sendWakeOnLAN(to hostSnapshot: HostSnapshot? = nil, pendingApp: AppItem? = nil) {
         let targetSnapshot = hostSnapshot ?? selectedHost
         guard let targetSnapshot, let rawHost = rawHostsByUUID[targetSnapshot.uuid] else { return }
 
@@ -672,6 +690,8 @@ final class ConsoleSessionViewModel: ObservableObject {
             return
         }
 
+        startWakingTracker(for: targetSnapshot, pendingApp: pendingApp)
+
         if targetSnapshot.hasValidMAC {
             DispatchQueue.global(qos: .userInitiated).async {
                 WakeOnLanManager.wake(rawHost)
@@ -682,6 +702,149 @@ final class ConsoleSessionViewModel: ObservableObject {
             performHostHTTPGet(urlString: urlString, hostName: rawHost.name, kind: .wol)
         } else {
             showToast("\(rawHost.name)에 WOL 깨우기 신호를 전송했습니다", icon: "bolt.fill", accent: true)
+        }
+    }
+
+    func requestWakeOnLANConfirmation(for hostSnapshot: HostSnapshot? = nil, pendingApp: AppItem? = nil) {
+        let targetSnapshot = hostSnapshot ?? selectedHost
+        guard let targetSnapshot else { return }
+
+        guard targetSnapshot.canWakeOnLAN else {
+            modalState = .actionSheet(
+                title: "\(targetSnapshot.name) 오프라인",
+                subtitle: "PC를 깨우려면 MAC 주소 또는 HTTP WOL URL이 필요합니다",
+                items: [
+                    ConsoleModalAction(
+                        id: "setup_wol_url",
+                        title: "HTTP WOL URL 설정",
+                        subtitle: "기기에만 로컬 저장됩니다",
+                        systemImage: "link",
+                        isDestructive: false,
+                        actionID: "edit_wol_url:\(targetSnapshot.uuid)"
+                    ),
+                    ConsoleModalAction(
+                        id: "cancel",
+                        title: "닫기",
+                        subtitle: nil,
+                        systemImage: "xmark.circle",
+                        isDestructive: false,
+                        actionID: "dismiss"
+                    )
+                ],
+                selectedIndex: 0
+            )
+            return
+        }
+
+        var actions: [ConsoleModalAction] = []
+        if let pendingApp {
+            let pinHint = targetSnapshot.hasSavedPIN
+                ? "부팅 후 자동 잠금 해제 · 실행"
+                : "온라인 전환 즉시 게임 실행"
+            actions.append(
+                ConsoleModalAction(
+                    id: "wake_and_launch",
+                    title: "PC 깨우고 '\(pendingApp.name)' 자동 실행",
+                    subtitle: pinHint,
+                    systemImage: "bolt.badge.clock.fill",
+                    isDestructive: false,
+                    actionID: "wake_and_launch:\(pendingApp.compositeKey)"
+                )
+            )
+        }
+
+        actions.append(
+            ConsoleModalAction(
+                id: "wake_only",
+                title: "PC만 깨우기 (WOL)",
+                subtitle: targetSnapshot.hasCustomWolURL ? "HTTP WOL + 로컬 패킷 전송" : (targetSnapshot.mac ?? "WOL 패킷 전송"),
+                systemImage: "bolt.fill",
+                isDestructive: false,
+                actionID: "wol:\(targetSnapshot.uuid)"
+            )
+        )
+
+        actions.append(
+            ConsoleModalAction(
+                id: "edit_wol_url",
+                title: "HTTP WOL URL 설정",
+                subtitle: targetSnapshot.maskedWolURLDisplay,
+                systemImage: "link",
+                isDestructive: false,
+                actionID: "edit_wol_url:\(targetSnapshot.uuid)"
+            )
+        )
+
+        actions.append(
+            ConsoleModalAction(
+                id: "cancel",
+                title: "취소",
+                subtitle: nil,
+                systemImage: "xmark.circle",
+                isDestructive: false,
+                actionID: "dismiss"
+            )
+        )
+
+        // Default selection to wake_and_launch / wake_only only when explicitly opened, or cancel to prevent accidental double-tap?
+        // User requested confirmation so tapping an offline card won't immediately boot PC; landing on first option is fine since modal requires second explicit confirm.
+        modalState = .actionSheet(
+            title: "\(targetSnapshot.name) 전원이 꺼져 있습니다",
+            subtitle: "원격으로 PC를 켤까요?",
+            items: actions,
+            selectedIndex: actions.count - 1
+        )
+    }
+
+    private func startWakingTracker(for host: HostSnapshot, pendingApp: AppItem?) {
+        wakingTimer?.invalidate()
+        wakingHostUUID = host.uuid
+        wakingElapsedSeconds = 0
+        pendingAutoLaunchAppKey = pendingApp?.compositeKey
+        pendingAutoLaunchAppName = pendingApp?.name
+
+        wakingTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            self.wakingElapsedSeconds += 1
+            if self.wakingElapsedSeconds >= 90 {
+                let expiredName = host.name
+                self.stopWakingTracker()
+                self.autoLaunchOnSyncKeyByHost.removeValue(forKey: host.uuid)
+                self.showToast("'\(expiredName)' 응답 대기 시간이 만료되었습니다", icon: "clock.badge.exclamationmark", accent: false)
+            }
+        }
+    }
+
+    private func stopWakingTracker() {
+        wakingTimer?.invalidate()
+        wakingTimer = nil
+        wakingHostUUID = nil
+        wakingElapsedSeconds = 0
+        pendingAutoLaunchAppKey = nil
+        pendingAutoLaunchAppName = nil
+    }
+
+    func cancelWakingAutoLaunch() {
+        if let uuid = wakingHostUUID {
+            autoLaunchOnSyncKeyByHost.removeValue(forKey: uuid)
+        }
+        stopWakingTracker()
+        showToast("부팅 대기 및 자동 실행을 취소했습니다", icon: "xmark.circle", accent: false)
+    }
+
+    private func performAutoLaunchAfterWake(hostUUID: String, compositeKey: String) {
+        guard !isStreamingActive, !isBusyOverlay else { return }
+        guard let host = hosts.first(where: { $0.uuid == hostUUID }),
+              let rawApp = rawAppsByKey[compositeKey] else { return }
+
+        // Give Windows login shell/display subsystem 1.5s extra to initialize after Sunshine responds
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            guard let self, !self.isStreamingActive, !self.isBusyOverlay else { return }
+            if host.hasSavedPIN {
+                self.performHeadlessUnlock(hostUUID: hostUUID, thenLaunch: rawApp)
+            } else {
+                self.performStreamLaunch(rawApp: rawApp)
+            }
         }
     }
 
@@ -1000,7 +1163,7 @@ final class ConsoleSessionViewModel: ObservableObject {
     func launchFocusedApp() {
         guard let app = focusedApp else {
             if let host = selectedHost, host.state == .offline {
-                sendWakeOnLAN(to: host)
+                requestWakeOnLANConfirmation(for: host, pendingApp: nil)
             } else {
                 overlayMode = .hostSwitcher
             }
@@ -1008,7 +1171,7 @@ final class ConsoleSessionViewModel: ObservableObject {
         }
 
         if let host = selectedHost, host.state == .offline {
-            showToast("PC가 오프라인입니다 · [X] 버튼으로 WOL 깨우기 신호를 보내세요", icon: "bolt.slash.fill", accent: true)
+            requestWakeOnLANConfirmation(for: host, pendingApp: app)
             return
         }
 
@@ -1059,7 +1222,7 @@ final class ConsoleSessionViewModel: ObservableObject {
         guard let host = selectedHost else { return }
 
         if host.state == .offline {
-            sendWakeOnLAN(to: host)
+            requestWakeOnLANConfirmation(for: host, pendingApp: focusedApp)
             return
         }
 
@@ -1261,6 +1424,15 @@ final class ConsoleSessionViewModel: ObservableObject {
         }
         if command == "toggle_hidden_tab" {
             toggleShowHiddenApps()
+            return
+        }
+        if command.hasPrefix("wake_and_launch:") {
+            let key = String(command.dropFirst("wake_and_launch:".count))
+            let targetHost = hosts.first(where: { key.hasPrefix("\($0.uuid):") }) ?? selectedHost
+            let app = visibleApps.first(where: { $0.compositeKey == key }) ?? focusedApp
+            if let targetHost {
+                sendWakeOnLAN(to: targetHost, pendingApp: app)
+            }
             return
         }
         if command.hasPrefix("wol:") {

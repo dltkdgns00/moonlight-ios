@@ -358,7 +358,18 @@ struct ConsoleTopHUDView: View {
                                 .foregroundColor(theme.textPrimaryColor)
                                 .lineLimit(1)
 
-                            if sessionVM.isSyncingHost {
+                            if sessionVM.wakingHostUUID == sessionVM.selectedHost?.uuid {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "bolt.fill")
+                                        .font(.system(size: 9))
+                                    Text("깨우는 중 \(sessionVM.wakingElapsedSeconds)s")
+                                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                }
+                                .foregroundColor(theme.brandAccentColor)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(theme.brandAccentColor.opacity(0.18), in: Capsule())
+                            } else if sessionVM.isSyncingHost {
                                 ProgressView()
                                     .controlSize(.mini)
                                     .tint(theme.textSecondaryColor)
@@ -493,6 +504,9 @@ struct ConsoleTopHUDView: View {
 
     private var hostStatusColor: Color {
         guard let host = sessionVM.selectedHost else { return theme.textMutedColor }
+        if sessionVM.wakingHostUUID == host.uuid {
+            return theme.brandAccentColor
+        }
         switch host.state {
         case .online: return theme.onlineColor
         case .offline: return theme.offlineColor
@@ -557,11 +571,35 @@ struct ConsoleHeroSpotlightView: View {
 
                     HStack(spacing: 8) {
                         if let host = sessionVM.selectedHost {
-                            Text(host.state == .offline
-                                 ? "\(host.name) 오프라인 · [X] 버튼으로 PC 깨우기"
-                                 : "\(host.name) · \(sessionVM.settingsState.compactSummaryText)")
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundColor(host.state == .offline ? theme.offlineColor : theme.textSecondaryColor)
+                            if sessionVM.wakingHostUUID == host.uuid {
+                                HStack(spacing: 8) {
+                                    Text(
+                                        sessionVM.pendingAutoLaunchAppName.map {
+                                            "\(host.name) 깨우는 중 (\(sessionVM.wakingElapsedSeconds)s) · '\($0)' 자동 실행 대기"
+                                        } ?? "\(host.name) 깨우는 중 (\(sessionVM.wakingElapsedSeconds)s)..."
+                                    )
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundColor(theme.brandAccentColor)
+
+                                    Button {
+                                        sessionVM.cancelWakingAutoLaunch()
+                                    } label: {
+                                        Text("취소")
+                                            .font(.system(size: 10.5, weight: .bold))
+                                            .foregroundColor(.white)
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 2.5)
+                                            .background(Color.white.opacity(0.18), in: Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            } else {
+                                Text(host.state == .offline
+                                     ? "\(host.name) 오프라인 · [A] 또는 [X] 버튼으로 PC 켜기 확인"
+                                     : "\(host.name) · \(sessionVM.settingsState.compactSummaryText)")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundColor(host.state == .offline ? theme.offlineColor : theme.textSecondaryColor)
+                            }
                         }
                     }
                 } else {

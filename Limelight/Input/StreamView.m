@@ -16,12 +16,15 @@
 #import "KeyboardInputField.h"
 
 static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
+static NSString *const kKeyboardSentinel = @"\u200B";
 
 @implementation StreamView {
     OnScreenControls* onScreenControls;
     
     KeyboardInputField* keyInputField;
     BOOL isInputingText;
+    BOOL _isUpdatingSentinelText;
+    dispatch_queue_t _keyboardEventQueue;
     NSMutableSet* keysDown;
     
     float streamAspectRatio;
@@ -55,11 +58,20 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
     TemporarySettings* settings = [[[DataManager alloc] init] getSettings];
     
     keysDown = [[NSMutableSet alloc] init];
+    _keyboardEventQueue = dispatch_queue_create("com.moonlight.streamview.keyboard", DISPATCH_QUEUE_SERIAL);
     keyInputField = [[KeyboardInputField alloc] initWithFrame:CGRectZero];
+    keyInputField.delegate = self;
     [keyInputField setKeyboardType:UIKeyboardTypeDefault];
     [keyInputField setAutocorrectionType:UITextAutocorrectionTypeNo];
     [keyInputField setAutocapitalizationType:UITextAutocapitalizationTypeNone];
     [keyInputField setSpellCheckingType:UITextSpellCheckingTypeNo];
+    keyInputField.smartQuotesType = UITextSmartQuotesTypeNo;
+    keyInputField.smartDashesType = UITextSmartDashesTypeNo;
+    keyInputField.smartInsertDeleteType = UITextSmartInsertDeleteTypeNo;
+    if (@available(iOS 17.0, *)) {
+        keyInputField.inlinePredictionType = UITextInlinePredictionTypeNo;
+    }
+    [keyInputField addTarget:self action:@selector(onKeyboardPressed:) forControlEvents:UIControlEventEditingChanged];
     [self addSubview:keyInputField];
     
 #if TARGET_OS_TV
@@ -352,46 +364,84 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
         [touchHandler touchesBegan:touches withEvent:event];
         
         if ([[event allTouches] count] == 3) {
-            if (isInputingText) {
-                Log(LOG_D, @"Closing the keyboard");
-                [keyInputField resignFirstResponder];
-                isInputingText = false;
-            } else {
-                Log(LOG_D, @"Opening the keyboard");
-                // Prepare the textbox used to capture keyboard events.
-                keyInputField.delegate = self;
-                keyInputField.text = @"0";
-#if !TARGET_OS_TV
-                // Prepare the toolbar above the keyboard for more options
-                UIToolbar *customToolbarView = [[UIToolbar alloc] initWithFrame:CGRectMake(0, 0, self.bounds.size.width, 44)];
-                customToolbarView.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-
-                UIBarButtonItem *doneBarButton = [self createToolbarItemWithTitle:nil systemImageName:@"xmark" keyCode:0x00 isToggleable:NO];
-                UIBarButtonItem *spacer = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFixedSpace target:nil action:nil];
-                spacer.width = 8;
-                UIBarButtonItem *windowsBarButton = [self createToolbarItemWithTitle:nil systemImageName:@"square.grid.2x2" keyCode:0x5B isToggleable:YES];
-                UIBarButtonItem *escapeBarButton = [self createToolbarItemWithTitle:@"Esc" systemImageName:nil keyCode:0x1B isToggleable:NO];
-                UIBarButtonItem *tabBarButton = [self createToolbarItemWithTitle:@"Tab" systemImageName:nil keyCode:0x09 isToggleable:NO];
-                UIBarButtonItem *shiftBarButton = [self createToolbarItemWithTitle:nil systemImageName:@"shift" keyCode:0xA0 isToggleable:YES];
-                UIBarButtonItem *controlBarButton = [self createToolbarItemWithTitle:@"Ctrl" systemImageName:nil keyCode:0xA2 isToggleable:YES];
-                UIBarButtonItem *altBarButton = [self createToolbarItemWithTitle:@"Alt" systemImageName:nil keyCode:0xA4 isToggleable:YES];
-                UIBarButtonItem *deleteBarButton = [self createToolbarItemWithTitle:nil systemImageName:@"delete.forward" keyCode:0x2E isToggleable:NO];
-                UIBarButtonItem *flexibleSpace = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil];
-
-                [customToolbarView setItems:@[doneBarButton, spacer, windowsBarButton, escapeBarButton, tabBarButton, shiftBarButton, controlBarButton, altBarButton, deleteBarButton, flexibleSpace]];
-                [customToolbarView sizeToFit];
-                keyInputField.inputAccessoryView = customToolbarView;
-#endif
-                [keyInputField becomeFirstResponder];
-                [keyInputField addTarget:self action:@selector(onKeyboardPressed:) forControlEvents:UIControlEventEditingChanged];
-                
-                // Undo causes issues for our state management, so turn it off
-                [keyInputField.undoManager disableUndoRegistration];
-                
-                isInputingText = true;
-            }
+            [self toggleSoftKeyboard];
         }
     }
+}
+
+#if !TARGET_OS_TV
+- (BOOL)isSoftKeyboardVisible {
+    return keyInputField.isFirstResponder || isInputingText;
+}
+
+- (void)toggleSoftKeyboard {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if ([self isSoftKeyboardVisible]) {
+            Log(LOG_D, @"Closing the keyboard");
+            [self->keyInputField resignFirstResponder];
+            self->isInputingText = NO;
+        } else {
+            Log(LOG_D, @"Opening the keyboard");
+            [self resetKeyboardSentinel];
+
+            // Prepare the toolbar above the keyboard for more options
+            UIToolbar *customToolbarView = [[UIToolbar alloc] initWithFrame:CGRectMake(0, 0, self.bounds.size.width, 44)];
+            customToolbarView.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+
+            UIBarButtonItem *doneBarButton = [self createToolbarItemWithTitle:nil systemImageName:@"xmark" keyCode:0x00 isToggleable:NO];
+            UIBarButtonItem *spacer = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFixedSpace target:nil action:nil];
+            spacer.width = 8;
+            UIBarButtonItem *windowsBarButton = [self createToolbarItemWithTitle:nil systemImageName:@"square.grid.2x2" keyCode:0x5B isToggleable:YES];
+            UIBarButtonItem *escapeBarButton = [self createToolbarItemWithTitle:@"Esc" systemImageName:nil keyCode:0x1B isToggleable:NO];
+            UIBarButtonItem *tabBarButton = [self createToolbarItemWithTitle:@"Tab" systemImageName:nil keyCode:0x09 isToggleable:NO];
+            UIBarButtonItem *shiftBarButton = [self createToolbarItemWithTitle:nil systemImageName:@"shift" keyCode:0xA0 isToggleable:YES];
+            UIBarButtonItem *controlBarButton = [self createToolbarItemWithTitle:@"Ctrl" systemImageName:nil keyCode:0xA2 isToggleable:YES];
+            UIBarButtonItem *altBarButton = [self createToolbarItemWithTitle:@"Alt" systemImageName:nil keyCode:0xA4 isToggleable:YES];
+            UIBarButtonItem *deleteBarButton = [self createToolbarItemWithTitle:nil systemImageName:@"delete.forward" keyCode:0x2E isToggleable:NO];
+            UIBarButtonItem *flexibleSpace = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil];
+
+            [customToolbarView setItems:@[doneBarButton, spacer, windowsBarButton, escapeBarButton, tabBarButton, shiftBarButton, controlBarButton, altBarButton, deleteBarButton, flexibleSpace]];
+            [customToolbarView sizeToFit];
+            self->keyInputField.inputAccessoryView = customToolbarView;
+
+            [self->keyInputField becomeFirstResponder];
+            [self->keyInputField.undoManager disableUndoRegistration];
+            self->isInputingText = YES;
+        }
+    });
+}
+
+- (OnScreenControlsLevel)cycleOnScreenControlsLevel {
+    OnScreenControlsLevel current = [self getCurrentOscState];
+    OnScreenControlsLevel next;
+    switch (current) {
+        case OnScreenControlsLevelOff:
+            next = OnScreenControlsLevelAuto;
+            break;
+        case OnScreenControlsLevelAuto:
+        case OnScreenControlsLevelAutoGCGamepad:
+        case OnScreenControlsLevelAutoGCExtendedGamepad:
+        case OnScreenControlsLevelAutoGCExtendedGamepadWithStickButtons:
+            next = OnScreenControlsLevelSimple;
+            break;
+        case OnScreenControlsLevelSimple:
+            next = OnScreenControlsLevelFull;
+            break;
+        default:
+            next = OnScreenControlsLevelOff;
+            break;
+    }
+    [onScreenControls setLevel:next];
+    return [self getCurrentOscState];
+}
+#endif
+
+- (void)resetKeyboardSentinel {
+    _isUpdatingSentinelText = YES;
+    keyInputField.text = kKeyboardSentinel;
+    UITextRange *textRange = [keyInputField textRangeFromPosition:keyInputField.endOfDocument toPosition:keyInputField.endOfDocument];
+    [keyInputField setSelectedTextRange:textRange];
+    _isUpdatingSentinelText = NO;
 }
 
 - (UIBarButtonItem *)createToolbarItemWithTitle:(nullable NSString *)title
@@ -773,59 +823,99 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
 }
 
 - (BOOL)textFieldShouldReturn:(UITextField *)textField {
-    // This method is called when the "Return" key is pressed.
-    LiSendKeyboardEvent(0x0d, KEY_ACTION_DOWN, 0);
-    usleep(50 * 1000);
-    LiSendKeyboardEvent(0x0d, KEY_ACTION_UP, 0);
+    // Commit any active IME composition before sending Return so Hangul/CJK characters aren't dropped
+    if (textField.markedTextRange != nil) {
+        [textField unmarkText];
+    }
+    NSString *pending = [textField.text stringByReplacingOccurrencesOfString:kKeyboardSentinel withString:@""];
+    if (pending.length > 0) {
+        [self sendTextInput:pending pressReturn:YES];
+    } else {
+        dispatch_async(_keyboardEventQueue, ^{
+            LiSendKeyboardEvent(0x0d, KEY_ACTION_DOWN, 0);
+            usleep(18 * 1000);
+            LiSendKeyboardEvent(0x0d, KEY_ACTION_UP, 0);
+        });
+    }
+    [self resetKeyboardSentinel];
     return NO;
 }
 
 - (void)textFieldDidEndEditing:(UITextField *)textField {
+    isInputingText = NO;
     for (NSNumber* keyCode in keysDown) {
         LiSendKeyboardEvent([keyCode shortValue], KEY_ACTION_UP, 0);
     }
     [keysDown removeAllObjects];
 }
 
-- (void)onKeyboardPressed:(UITextField *)textField {
-    NSString* inputText = textField.text;
-    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
-        // If the text became empty, we know the user pressed the backspace key.
-        if ([inputText isEqual:@""]) {
-            LiSendKeyboardEvent(0x08, KEY_ACTION_DOWN, 0);
-            usleep(50 * 1000);
-            LiSendKeyboardEvent(0x08, KEY_ACTION_UP, 0);
-        } else {
-            // Character 0 will be our known sentinel value
-            
-            // Check if any characters exist which can't be represented in a basic key event
-            for (int i = 1; i < [inputText length]; i++) {
-                struct KeyEvent event = [KeyboardSupport translateKeyEvent:[inputText characterAtIndex:i] withModifierFlags:0];
-                if (event.keycode == 0) {
-                    // We found an unknown key, so send the entire string as UTF-8
-                    const char* utf8String = [inputText UTF8String];
-                    
-                    // Skip the first character which is our sentinel
-                    LiSendUtf8TextEvent(utf8String + 1, (int)strlen(utf8String) - 1);
-                    return;
+- (void)sendTextInput:(NSString *)text pressReturn:(BOOL)pressReturn {
+    if (text.length == 0 && !pressReturn) {
+        return;
+    }
+    NSString *copyText = [text copy];
+    dispatch_async(_keyboardEventQueue, ^{
+        for (NSUInteger i = 0; i < copyText.length; i++) {
+            unichar ch = [copyText characterAtIndex:i];
+            if (ch == 0x200B) {
+                continue;
+            }
+            struct KeyEvent event = [KeyboardSupport translateKeyEvent:ch withModifierFlags:0];
+            if (event.keycode != 0) {
+                if (event.modifier != 0) {
+                    LiSendKeyboardEvent(event.modifierKeycode, KEY_ACTION_DOWN, event.modifier);
                 }
+                LiSendKeyboardEvent2(event.keycode, KEY_ACTION_DOWN, event.modifier, SS_KBE_FLAG_NON_NORMALIZED);
+                usleep(18 * 1000);
+                LiSendKeyboardEvent2(event.keycode, KEY_ACTION_UP, event.modifier, SS_KBE_FLAG_NON_NORMALIZED);
+                if (event.modifier != 0) {
+                    LiSendKeyboardEvent(event.modifierKeycode, KEY_ACTION_UP, event.modifier);
+                }
+            } else {
+                NSRange range = [copyText rangeOfComposedCharacterSequenceAtIndex:i];
+                NSString *cluster = [copyText substringWithRange:range];
+                const char *utf8 = [cluster UTF8String];
+                if (utf8 != NULL) {
+                    LiSendUtf8TextEvent(utf8, (int)strlen(utf8));
+                }
+                i = NSMaxRange(range) - 1;
             }
-            
-            // We didn't find any unknown characters, so send them all as basic key events
-            for (int i = 1; i < [inputText length]; i++) {
-                struct KeyEvent event = [KeyboardSupport translateKeyEvent:[inputText characterAtIndex:i] withModifierFlags:0];
-                assert(event.keycode != 0);
-                [self sendLowLevelEvent:event];
-            }
+            usleep(12 * 1000);
+        }
+
+        if (pressReturn) {
+            usleep(35 * 1000);
+            LiSendKeyboardEvent(0x0d, KEY_ACTION_DOWN, 0);
+            usleep(18 * 1000);
+            LiSendKeyboardEvent(0x0d, KEY_ACTION_UP, 0);
         }
     });
-    
-    // Reset text field back to known state
-    textField.text = @"0";
-    
-    // Move the insertion point back to the end of the text box
-    UITextRange *textRange = [textField textRangeFromPosition:textField.endOfDocument toPosition:textField.endOfDocument];
-    [textField setSelectedTextRange:textRange];
+}
+
+- (void)onKeyboardPressed:(UITextField *)textField {
+    if (_isUpdatingSentinelText) {
+        return;
+    }
+    // Preserve active Hangul/IME composition until committed
+    if (textField.markedTextRange != nil) {
+        return;
+    }
+
+    NSString* inputText = textField.text ?: @"";
+    if ([inputText isEqualToString:@""]) {
+        dispatch_async(_keyboardEventQueue, ^{
+            LiSendKeyboardEvent(0x08, KEY_ACTION_DOWN, 0);
+            usleep(18 * 1000);
+            LiSendKeyboardEvent(0x08, KEY_ACTION_UP, 0);
+        });
+    } else {
+        NSString *cleanText = [inputText stringByReplacingOccurrencesOfString:kKeyboardSentinel withString:@""];
+        if (cleanText.length > 0) {
+            [self sendTextInput:cleanText pressReturn:NO];
+        }
+    }
+
+    [self resetKeyboardSentinel];
 }
 
 - (void)specialCharPressed:(UIKeyCommand *)cmd {
@@ -840,7 +930,7 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
 }
 
 - (void)sendLowLevelEvent:(struct KeyEvent)event {
-    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
+    dispatch_async(_keyboardEventQueue, ^{
         // When we want to send a modified key (like uppercase letters) we need to send the
         // modifier ("shift") seperately from the key itself.
         if (event.modifier != 0) {
@@ -848,11 +938,12 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
         }
         // Let the host know these are not (necessarily) normalized to US English scancodes
         LiSendKeyboardEvent2(event.keycode, KEY_ACTION_DOWN, event.modifier, SS_KBE_FLAG_NON_NORMALIZED);
-        usleep(50 * 1000);
+        usleep(18 * 1000);
         LiSendKeyboardEvent2(event.keycode, KEY_ACTION_UP, event.modifier, SS_KBE_FLAG_NON_NORMALIZED);
         if (event.modifier != 0) {
             LiSendKeyboardEvent(event.modifierKeycode, KEY_ACTION_UP, event.modifier);
         }
+        usleep(12 * 1000);
     });
 }
 
