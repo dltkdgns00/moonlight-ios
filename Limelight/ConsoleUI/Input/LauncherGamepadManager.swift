@@ -256,12 +256,13 @@ final class LauncherGamepadManager: ObservableObject {
         batteryPollTimer = nil
         resetEdgeStates()
         detachAllControllerHandlers()
-        ConsoleSoundEngine.shared.stopAll()
+        ConsoleSoundEngine.shared.setStreamingMode(true)
     }
 
     func resumeFromStreaming() {
         guard isSuspended else { return }
         isSuspended = false
+        ConsoleSoundEngine.shared.setStreamingMode(false)
         stopRepeatTimer()
         resetEdgeStates()
         refreshControllerPresenceAndAttach()

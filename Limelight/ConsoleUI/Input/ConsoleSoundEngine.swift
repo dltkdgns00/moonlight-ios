@@ -32,6 +32,8 @@ final class ConsoleSoundEngine {
     }
 
     private let audioQueue = DispatchQueue(label: "kr.sldev.moonlight.console-sound", qos: .userInteractive)
+    private let stateLock = NSLock()
+    private var isStreamingSuspended = false
     private var pools: [ConsoleSoundEffect: [AVAudioPlayer]] = [:]
     private var poolIndices: [ConsoleSoundEffect: Int] = [:]
     private var poolsBuilt = false
@@ -48,11 +50,39 @@ final class ConsoleSoundEngine {
         }
     }
 
-    func play(_ effect: ConsoleSoundEffect) {
-        guard isEnabled else { return }
+    func setStreamingMode(_ active: Bool) {
+        stateLock.lock()
+        isStreamingSuspended = active
+        stateLock.unlock()
 
         audioQueue.async { [weak self] in
             guard let self = self else { return }
+            if active {
+                for players in self.pools.values {
+                    for player in players where player.isPlaying {
+                        player.stop()
+                    }
+                }
+            } else {
+                self.audioSessionConfigured = false
+            }
+        }
+    }
+
+    func play(_ effect: ConsoleSoundEffect) {
+        guard isEnabled else { return }
+        stateLock.lock()
+        let suspended = isStreamingSuspended
+        stateLock.unlock()
+        guard !suspended else { return }
+
+        audioQueue.async { [weak self] in
+            guard let self = self else { return }
+            self.stateLock.lock()
+            let stillSuspended = self.isStreamingSuspended
+            self.stateLock.unlock()
+            guard !stillSuspended else { return }
+
             self.buildSoundPoolsIfNeeded()
             self.configureAudioSessionIfNeeded()
 
@@ -83,6 +113,9 @@ final class ConsoleSoundEngine {
     private func configureAudioSessionIfNeeded() {
         guard !audioSessionConfigured else { return }
         let session = AVAudioSession.sharedInstance()
+        if session.category == .playback || session.category == .playAndRecord {
+            return
+        }
         try? session.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
         try? session.setActive(true)
         audioSessionConfigured = true

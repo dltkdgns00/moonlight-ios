@@ -56,6 +56,7 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
     StreamView *_streamView;
     UIScrollView *_scrollView;
     BOOL _userIsInteracting;
+    BOOL _isQuittingApp;
     CGSize _keyboardSize;
     
 #if !TARGET_OS_TV
@@ -296,13 +297,15 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
     };
     _quickMenuCoordinator.onQuitAppAndDisconnect = ^{
         __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf) { return; }
+        if (!strongSelf || strongSelf->_isQuittingApp) { return; }
+        strongSelf->_isQuittingApp = YES;
+
         NSString *hostUUID = StreamQuickMenuCoordinator.activeHostUUID;
         [strongSelf->_streamMan stopStream];
 
         TemporaryHost *targetHost = nil;
+        NSArray<TemporaryHost *> *hosts = [[[DataManager alloc] init] getHosts];
         if (hostUUID != nil) {
-            NSArray<TemporaryHost *> *hosts = [[[DataManager alloc] init] getHosts];
             for (TemporaryHost *h in hosts) {
                 if ([h.uuid isEqualToString:hostUUID]) {
                     targetHost = h;
@@ -310,16 +313,57 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
                 }
             }
         }
+        if (targetHost == nil && strongSelf.streamConfig.host.length > 0) {
+            NSString *streamHostAddr = strongSelf.streamConfig.host;
+            for (TemporaryHost *h in hosts) {
+                if ([h.localAddress isEqualToString:streamHostAddr] ||
+                    [h.externalAddress isEqualToString:streamHostAddr] ||
+                    [h.address isEqualToString:streamHostAddr] ||
+                    [h.ipv6Address isEqualToString:streamHostAddr]) {
+                    targetHost = h;
+                    break;
+                }
+            }
+        }
         if (targetHost == nil) {
+            targetHost = [[TemporaryHost alloc] init];
+            targetHost.uuid = hostUUID;
+        }
+        if (strongSelf.streamConfig.host.length > 0) {
+            targetHost.activeAddress = strongSelf.streamConfig.host;
+        } else if (targetHost.activeAddress.length == 0) {
+            targetHost.activeAddress = targetHost.localAddress ?: targetHost.externalAddress ?: targetHost.address ?: targetHost.ipv6Address;
+        }
+        if (strongSelf.streamConfig.httpsPort > 0) {
+            targetHost.httpsPort = strongSelf.streamConfig.httpsPort;
+        }
+        if (targetHost.serverCert == nil && strongSelf.streamConfig.serverCert != nil) {
+            targetHost.serverCert = strongSelf.streamConfig.serverCert;
+        }
+
+        if (targetHost.activeAddress.length == 0) {
             [strongSelf returnToMainFrame];
             return;
         }
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             [ConsoleStreamHelper quitRunningAppForHost:targetHost
                                       discoveryManager:nil
                                             completion:^(BOOL success, NSString * _Nullable errorMessage) {
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    [strongSelf returnToMainFrame];
+                if (success) {
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        [strongSelf returnToMainFrame];
+                    });
+                    return;
+                }
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.75 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                    [ConsoleStreamHelper quitRunningAppForHost:targetHost
+                                              discoveryManager:nil
+                                                    completion:^(BOOL retrySuccess, NSString * _Nullable retryError) {
+                        dispatch_async(dispatch_get_main_queue(), ^{
+                            [strongSelf returnToMainFrame];
+                        });
+                    }];
                 });
             }];
         });
@@ -562,6 +606,9 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
     unsigned int portTestResults = LiTestClientConnectivity(CONN_TEST_SERVER, 443, portFlags);
     
     dispatch_async(dispatch_get_main_queue(), ^{
+        if (self->_isQuittingApp) {
+            return;
+        }
         // Allow the display to go to sleep now
         [UIApplication sharedApplication].idleTimerDisabled = NO;
         
@@ -656,6 +703,9 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
     unsigned int portTestResults = LiTestClientConnectivity(CONN_TEST_SERVER, 443, portTestFlags);
 
     dispatch_async(dispatch_get_main_queue(), ^{
+        if (self->_isQuittingApp) {
+            return;
+        }
         // Allow the display to go to sleep now
         [UIApplication sharedApplication].idleTimerDisabled = NO;
         
@@ -686,6 +736,9 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
     Log(LOG_I, @"Launch failed: %@", message);
     
     dispatch_async(dispatch_get_main_queue(), ^{
+        if (self->_isQuittingApp) {
+            return;
+        }
         // Allow the display to go to sleep now
         [UIApplication sharedApplication].idleTimerDisabled = NO;
         

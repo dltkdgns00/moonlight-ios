@@ -185,8 +185,13 @@ static ConsoleHeadlessUnlockRunner *sActiveUnlockRunner = nil;
         usleep(150 * 1000);
         // Press Enter to submit PIN
         [self sendKeyCode:0x0D modifiers:0 modifierKeycode:0];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!self.finished && self.statusHandler) {
+                self.statusHandler(@"Windows 데스크톱 전환 대기 중...");
+            }
+        });
         // Allow Windows LogonUI -> user desktop display mode restoration to settle
-        usleep(2400 * 1000);
+        usleep(4200 * 1000);
 
         dispatch_async(dispatch_get_main_queue(), ^{
             if (self.finished) {
@@ -205,8 +210,11 @@ static ConsoleHeadlessUnlockRunner *sActiveUnlockRunner = nil;
                         [self abortWithError:quitError ?: @"잠금 해제 후 Desktop 세션을 종료하지 못했습니다."];
                         return;
                     }
+                    if (!self.finished && self.statusHandler) {
+                        self.statusHandler(@"디스플레이 해상도 안정화 중...");
+                    }
                     // Give Sunshine + display driver extra settle time so the next launch keeps full resolution
-                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                         [self completeSuccess];
                     });
                 }];
@@ -572,6 +580,9 @@ static ConsoleHeadlessUnlockRunner *sActiveUnlockRunner = nil;
              discoveryManager:(DiscoveryManager *)discMan
                    completion:(void (^)(BOOL success, NSString * _Nullable errorMessage))completion {
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        if (host.activeAddress.length == 0) {
+            host.activeAddress = host.localAddress ?: host.externalAddress ?: host.address ?: host.ipv6Address;
+        }
         HttpManager *hMan = [[HttpManager alloc] initWithHost:host];
         HttpResponse *quitResponse = [[HttpResponse alloc] init];
         HttpRequest *quitRequest = [HttpRequest requestForResponse:quitResponse withUrlRequest:[hMan newQuitAppRequest]];
