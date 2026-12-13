@@ -10,39 +10,6 @@ import SwiftUI
 
 // MARK: - Brand Emblems (Backbone, Xbox, PlayStation, 8BitDo, Nintendo, Generic)
 
-private struct BackboneBridgeShape: Shape {
-    func path(in rect: CGRect) -> Path {
-        let w = rect.width
-        let h = rect.height
-        var path = Path()
-
-        // Left & right angled winged grips + central circular Backbone mark
-        let gripW = w * 0.24
-        let gripH = h * 0.72
-        let gripY = (h - gripH) * 0.5
-        path.addRoundedRect(in: CGRect(x: w * 0.04, y: gripY, width: gripW, height: gripH), cornerSize: CGSize(width: gripW * 0.45, height: gripW * 0.45))
-        path.addRoundedRect(in: CGRect(x: w * 0.72, y: gripY, width: gripW, height: gripH), cornerSize: CGSize(width: gripW * 0.45, height: gripW * 0.45))
-
-        // Central connecting bridge beam
-        let beamH = h * 0.34
-        path.addRoundedRect(in: CGRect(x: w * 0.22, y: (h - beamH) * 0.5, width: w * 0.56, height: beamH), cornerSize: CGSize(width: beamH * 0.45, height: beamH * 0.45))
-        return path
-    }
-}
-
-private struct EightBitDoEmblemShape: Shape {
-    func path(in rect: CGRect) -> Path {
-        let w = rect.width
-        let h = rect.height
-        var path = Path()
-
-        // Classic compact rounded rectangle body
-        let bodyRect = CGRect(x: w * 0.06, y: h * 0.22, width: w * 0.88, height: h * 0.56)
-        path.addRoundedRect(in: bodyRect, cornerSize: CGSize(width: h * 0.26, height: h * 0.26))
-        return path
-    }
-}
-
 private struct NintendoJoyConEmblemShape: Shape {
     func path(in rect: CGRect) -> Path {
         let w = rect.width
@@ -104,14 +71,12 @@ struct ControllerBrandEmblem: View {
         Group {
             switch brand {
             case .backbone:
-                ZStack {
-                    BackboneBridgeShape()
-                        .fill(resolvedColor)
-                    Circle()
-                        .fill(Color.white.opacity(0.92))
-                        .frame(width: size * 0.34, height: size * 0.34)
-                }
-                .frame(width: size * 1.15, height: size)
+                Image("ControllerLogoBackbone")
+                    .renderingMode(.template)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .foregroundColor(resolvedColor)
+                    .frame(width: size * 1.15, height: size * 1.15)
 
             case .xbox:
                 Image(systemName: "xbox.logo")
@@ -124,25 +89,12 @@ struct ControllerBrandEmblem: View {
                     .foregroundColor(resolvedColor)
 
             case .eightBitDo:
-                ZStack {
-                    EightBitDoEmblemShape()
-                        .fill(resolvedColor.opacity(0.24))
-                        .overlay(
-                            EightBitDoEmblemShape()
-                                .stroke(resolvedColor, lineWidth: max(1.1, size * 0.08))
-                        )
-                    HStack(spacing: size * 0.22) {
-                        Image(systemName: "plus")
-                            .font(.system(size: size * 0.42, weight: .black))
-                            .foregroundColor(.white)
-                        HStack(spacing: size * 0.06) {
-                            Circle().fill(.white).frame(width: size * 0.14, height: size * 0.14)
-                            Circle().fill(.white).frame(width: size * 0.14, height: size * 0.14)
-                                .offset(y: -size * 0.1)
-                        }
-                    }
-                }
-                .frame(width: size * 1.25, height: size)
+                Image("ControllerLogo8BitDo")
+                    .renderingMode(.template)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .foregroundColor(tintColor ?? .white)
+                    .frame(width: size * 1.16, height: size * 1.16)
 
             case .nintendo:
                 NintendoJoyConEmblemShape()

@@ -236,9 +236,10 @@ struct StreamHomeHoldGaugeView: View {
 
                 ControllerBrandEmblem(
                     brand: state.controllerSnapshot.brand,
-                    size: 30,
+                    size: 34,
                     tintColor: state.controllerSnapshot.brand == .generic ? .white : nil
                 )
+                .shadow(color: brandColor.opacity(0.45), radius: 6)
                 .scaleEffect(0.96 + 0.08 * state.holdProgress)
             }
 
@@ -314,7 +315,7 @@ struct StreamQuickMenuOverlayView: View {
                                 HStack(spacing: 6) {
                                     ControllerBrandEmblem(
                                         brand: state.controllerSnapshot.brand,
-                                        size: 11.5,
+                                        size: 13,
                                         tintColor: state.controllerSnapshot.brand == .generic ? theme.onlineColor : nil
                                     )
                                     Text(state.controllerSnapshot.displayName)

@@ -458,7 +458,7 @@ struct ConsoleTopHUDView: View {
                         if gamepadManager.hasConnectedGamepad {
                             ControllerBrandEmblem(
                                 brand: gamepadManager.controllerBrand,
-                                size: 12,
+                                size: 13.5,
                                 tintColor: gamepadManager.controllerBrand == .generic ? theme.onlineColor : nil
                             )
                         } else {

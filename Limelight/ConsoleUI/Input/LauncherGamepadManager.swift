@@ -19,6 +19,18 @@ enum ControllerBrand: String, Equatable {
     case generic
 
     static func detect(from controller: GCController) -> ControllerBrand {
+        let vendor = (controller.vendorName ?? "").lowercased()
+        let category = controller.productCategory.lowercased()
+        let combined = "\(vendor) \(category)"
+
+        // Check specific hardware vendor/category before GCXboxGamepad/GCDualSenseGamepad emulation classes
+        if combined.contains("backbone") {
+            return .backbone
+        }
+        if combined.contains("8bitdo") || combined.contains("ultimate 2") {
+            return .eightBitDo
+        }
+
         if let gamepad = controller.extendedGamepad {
             if (gamepad is GCDualSenseGamepad) || (gamepad is GCDualShockGamepad) {
                 return .playstation
@@ -27,16 +39,7 @@ enum ControllerBrand: String, Equatable {
                 return .xbox
             }
         }
-        let vendor = (controller.vendorName ?? "").lowercased()
-        let category = controller.productCategory.lowercased()
-        let combined = "\(vendor) \(category)"
 
-        if combined.contains("backbone") {
-            return .backbone
-        }
-        if combined.contains("8bitdo") {
-            return .eightBitDo
-        }
         if combined.contains("dualsense") || combined.contains("dualshock") || combined.contains("playstation") || combined.contains("sony") {
             return .playstation
         }
