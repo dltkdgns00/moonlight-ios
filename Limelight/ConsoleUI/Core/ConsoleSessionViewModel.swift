@@ -53,8 +53,14 @@ final class ConsoleSessionViewModel: ObservableObject {
     @Published var isBusyOverlay: Bool = false
     @Published var busyMessage: String = ""
     @Published var showHiddenApps: Bool = false
+    @Published var searchQuery: String = ""
+    @Published var isPresentingSearchPrompt: Bool = false
+    @Published var isGridView: Bool = false
+    @Published var isPresentingSteamGridDBKeyPrompt: Bool = false
+    @Published private(set) var hasSteamGridDBKey: Bool = false
     @Published var settingsState: ConsoleSettingsState
     @Published private(set) var boxArtRevision: Int = 0
+    @Published private(set) var heroArtRevision: Int = 0
     @Published private(set) var ambientColor: UIColor?
 
     // Overlay selection indices for 100% Zero-Touch navigation
@@ -88,7 +94,9 @@ final class ConsoleSessionViewModel: ObservableObject {
     private var pairingHost: TemporaryHost?
 
     private let boxArtCache = NSCache<NSString, UIImage>()
+    private let heroArtCache = NSCache<NSString, UIImage>()
     private let ambientColorCache = NSCache<NSString, UIColor>()
+    private var inFlightArtKeys: Set<String> = []
     private var stateSyncTimer: Timer?
     private var wakingTimer: Timer?
     private var toastDismissWorkItem: DispatchWorkItem?
@@ -104,11 +112,14 @@ final class ConsoleSessionViewModel: ObservableObject {
         static let recentPlayed = "console.recentPlayedTimestamps"
         static let favorites = "console.favoriteAppKeys"
         static let showHidden = "console.showHiddenApps"
+        static let libraryGridView = "console.libraryGridView"
     }
 
     init() {
         self.settingsState = ConsoleSettingsState.loadFromDataManager()
         self.showHiddenApps = UserDefaults.standard.bool(forKey: Keys.showHidden)
+        self.isGridView = UserDefaults.standard.bool(forKey: Keys.libraryGridView)
+        self.hasSteamGridDBKey = ConsoleSteamGridDBKeychain.hasAPIKey()
         self.bridgeProxy.owner = self
 
         CryptoManager.generateKeyPairUsingSSL()
@@ -989,10 +1000,51 @@ final class ConsoleSessionViewModel: ObservableObject {
         showToast(showHiddenApps ? "숨긴 게임 탭이 활성화되었습니다" : "숨긴 게임이 숨겨졌습니다", icon: "eye.fill", accent: false)
     }
 
+    func toggleLibraryLayout() {
+        isGridView.toggle()
+        UserDefaults.standard.set(isGridView, forKey: Keys.libraryGridView)
+        ConsoleSoundEngine.shared.play(.action)
+    }
+
+    func setSearchQuery(_ query: String) {
+        searchQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let uuid = selectedHost?.uuid, let host = rawHostsByUUID[uuid] {
+            rebuildAppList(for: host, preserveFocus: false)
+        }
+    }
+
+    func clearSearchQuery() {
+        setSearchQuery("")
+    }
+
+    func beginEditingSteamGridDBKey() {
+        isPresentingSteamGridDBKeyPrompt = true
+    }
+
+    func saveSteamGridDBKey(_ rawKey: String) {
+        let trimmed = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            ConsoleSteamGridDBKeychain.deleteAPIKey()
+            hasSteamGridDBKey = false
+            showToast("SteamGridDB API 키를 삭제했습니다", icon: "photo.badge.minus", accent: false)
+            return
+        }
+        ConsoleSteamGridDBKeychain.saveAPIKey(trimmed)
+        hasSteamGridDBKey = true
+        boxArtCache.removeAllObjects()
+        heroArtCache.removeAllObjects()
+        inFlightArtKeys.removeAll()
+        if let uuid = selectedHost?.uuid, let host = rawHostsByUUID[uuid] {
+            rebuildAppList(for: host, preserveFocus: true)
+        }
+        showToast("SteamGridDB 키를 저장했습니다 · 고해상도 아트 로드 중", icon: "sparkles", accent: true)
+    }
+
     private func rebuildAppList(for host: TemporaryHost, preserveFocus: Bool) {
         let recents = recentTimestamps()
         let favorites = favoriteKeys()
         let runningID = host.currentGame
+        let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
 
         let allRaw = (host.appList as? Set<TemporaryApp>) ?? Set<TemporaryApp>()
         var items: [AppItem] = []
@@ -1001,6 +1053,10 @@ final class ConsoleSessionViewModel: ObservableObject {
             guard let appID = app.id, let name = app.name else { continue }
             let key = "\(host.uuid):\(appID)"
             rawAppsByKey[key] = app
+
+            if !trimmedQuery.isEmpty && !name.localizedCaseInsensitiveContains(trimmedQuery) {
+                continue
+            }
 
             let isRunning = (runningID != nil && runningID != "0" && runningID == appID)
             let item = AppItem(
@@ -1083,10 +1139,30 @@ final class ConsoleSessionViewModel: ObservableObject {
         setFocusedApp(id: visibleApps[nextIndex].id)
     }
 
+    @discardableResult
+    func moveGridRow(delta: Int, columns: Int = 5) -> Bool {
+        guard !visibleApps.isEmpty, columns > 0 else { return false }
+        let currentIndex = visibleApps.firstIndex(where: { $0.id == focusedAppID }) ?? 0
+        let targetIndex = currentIndex + delta * columns
+        guard targetIndex >= 0 && targetIndex < visibleApps.count else {
+            return false
+        }
+        setFocusedApp(id: visibleApps[targetIndex].id)
+        return true
+    }
+
     func cachedBoxArt(for app: AppItem) -> UIImage? {
         let key = app.compositeKey as NSString
         if let cached = boxArtCache.object(forKey: key) {
             return cached
+        }
+        if let customBox = loadLocalCustomArtwork(folder: "BoxArt", appID: app.id, appName: app.name)
+            ?? loadSteamGridDBCachedArtwork(subfolder: "grids", appName: app.name) {
+            boxArtCache.setObject(customBox, forKey: key)
+            if let extracted = UIColor.extractAmbientAccent(from: customBox) {
+                ambientColorCache.setObject(extracted, forKey: key)
+            }
+            return customBox
         }
         if let rawApp = rawAppsByKey[app.compositeKey],
            let decoded = ConsoleStreamHelper.decodeBoxArt(for: rawApp) {
@@ -1099,32 +1175,283 @@ final class ConsoleSessionViewModel: ObservableObject {
         return nil
     }
 
-    private func predecodeBoxArtIfNeeded(for app: TemporaryApp) {
-        guard let hostUUID = app.host?.uuid, let appID = app.id else { return }
-        let key = "\(hostUUID):\(appID)" as NSString
-        if boxArtCache.object(forKey: key) != nil { return }
+    func cachedHeroArt(for app: AppItem) -> UIImage? {
+        let key = app.compositeKey as NSString
+        if let cached = heroArtCache.object(forKey: key) {
+            return cached
+        }
+        if let customHero = loadLocalCustomArtwork(folder: "HeroArt", appID: app.id, appName: app.name)
+            ?? loadSteamGridDBCachedArtwork(subfolder: "heroes", appName: app.name) {
+            heroArtCache.setObject(customHero, forKey: key)
+            if let extracted = UIColor.extractAmbientAccent(from: customHero) {
+                ambientColorCache.setObject(extracted, forKey: key)
+            }
+            return customHero
+        }
+        return nil
+    }
 
-        DispatchQueue.global(qos: .utility).async { [weak self] in
-            guard let self,
-                  let decoded = ConsoleStreamHelper.decodeBoxArt(for: app) else { return }
-            let extracted = UIColor.extractAmbientAccent(from: decoded)
-            DispatchQueue.main.async {
-                self.boxArtCache.setObject(decoded, forKey: key)
-                if let extracted {
-                    self.ambientColorCache.setObject(extracted, forKey: key)
+    private func predecodeBoxArtIfNeeded(for app: TemporaryApp) {
+        guard let hostUUID = app.host?.uuid, let appID = app.id, let appName = app.name else { return }
+        let keyString = "\(hostUUID):\(appID)"
+        let key = keyString as NSString
+
+        let needsBox = (boxArtCache.object(forKey: key) == nil)
+        let needsHero = (heroArtCache.object(forKey: key) == nil)
+
+        if needsBox || needsHero {
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                guard let self else { return }
+
+                if needsHero,
+                   let heroImg = self.loadLocalCustomArtwork(folder: "HeroArt", appID: appID, appName: appName)
+                    ?? self.loadSteamGridDBCachedArtwork(subfolder: "heroes", appName: appName) {
+                    let heroAccent = UIColor.extractAmbientAccent(from: heroImg)
+                    DispatchQueue.main.async {
+                        self.heroArtCache.setObject(heroImg, forKey: key)
+                        self.heroArtRevision += 1
+                        if let heroAccent {
+                            self.ambientColorCache.setObject(heroAccent, forKey: key)
+                            if self.focusedApp?.compositeKey == keyString {
+                                self.ambientColor = heroAccent
+                            }
+                        }
+                    }
                 }
-                if self.focusedApp?.compositeKey == (key as String) {
-                    self.ambientColor = extracted
+
+                if needsBox {
+                    if let hdBox = self.loadLocalCustomArtwork(folder: "BoxArt", appID: appID, appName: appName)
+                        ?? self.loadSteamGridDBCachedArtwork(subfolder: "grids", appName: appName) {
+                        let extracted = UIColor.extractAmbientAccent(from: hdBox)
+                        DispatchQueue.main.async {
+                            self.boxArtCache.setObject(hdBox, forKey: key)
+                            self.boxArtRevision += 1
+                            if let extracted {
+                                self.ambientColorCache.setObject(extracted, forKey: key)
+                                if self.focusedApp?.compositeKey == keyString {
+                                    self.ambientColor = extracted
+                                }
+                            }
+                        }
+                    } else if let decoded = ConsoleStreamHelper.decodeBoxArt(for: app) {
+                        let extracted = UIColor.extractAmbientAccent(from: decoded)
+                        DispatchQueue.main.async {
+                            if self.boxArtCache.object(forKey: key) == nil {
+                                self.boxArtCache.setObject(decoded, forKey: key)
+                            }
+                            if let extracted, self.ambientColorCache.object(forKey: key) == nil {
+                                self.ambientColorCache.setObject(extracted, forKey: key)
+                                if self.focusedApp?.compositeKey == keyString {
+                                    self.ambientColor = extracted
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
+
+        if hasSteamGridDBKey,
+           appName.caseInsensitiveCompare("Desktop") != .orderedSame {
+            fetchSteamGridDBArtIfNeeded(appName: appName, appID: appID, compositeKey: keyString)
+        }
+    }
+
+    // MARK: - Local HD BoxArt / HeroArt & Optional SteamGridDB
+
+    private static func sanitizedArtSlug(_ raw: String) -> String {
+        let lower = raw.lowercased()
+        let allowed = CharacterSet.alphanumerics
+        var scalars = String.UnicodeScalarView()
+        for scalar in lower.unicodeScalars {
+            if allowed.contains(scalar) {
+                scalars.append(scalar)
+            } else if !scalars.isEmpty && scalars.last != "_" {
+                scalars.append("_")
+            }
+        }
+        return String(scalars).trimmingCharacters(in: CharacterSet(charactersIn: "_"))
+    }
+
+    private func loadLocalCustomArtwork(folder: String, appID: String, appName: String) -> UIImage? {
+        guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
+            return nil
+        }
+        let dir = docs.appendingPathComponent(folder, isDirectory: true)
+        if !FileManager.default.fileExists(atPath: dir.path) {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            return nil
+        }
+        let slug = Self.sanitizedArtSlug(appName)
+        let candidates = [appID, appName, slug]
+        let exts = ["png", "jpg", "jpeg", "webp"]
+        for name in candidates where !name.isEmpty {
+            for ext in exts {
+                let url = dir.appendingPathComponent("\(name).\(ext)")
+                if FileManager.default.fileExists(atPath: url.path),
+                   let img = UIImage(contentsOfFile: url.path) {
+                    return img
+                }
+            }
+        }
+        return nil
+    }
+
+    private func steamGridDBCacheURL(subfolder: String, appName: String) -> URL? {
+        guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
+            return nil
+        }
+        let dir = caches.appendingPathComponent("SteamGridDB", isDirectory: true)
+            .appendingPathComponent(subfolder, isDirectory: true)
+        if !FileManager.default.fileExists(atPath: dir.path) {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        let slug = Self.sanitizedArtSlug(appName)
+        guard !slug.isEmpty else { return nil }
+        return dir.appendingPathComponent("\(slug).png")
+    }
+
+    private func loadSteamGridDBCachedArtwork(subfolder: String, appName: String) -> UIImage? {
+        guard let url = steamGridDBCacheURL(subfolder: subfolder, appName: appName),
+              FileManager.default.fileExists(atPath: url.path) else {
+            return nil
+        }
+        return UIImage(contentsOfFile: url.path)
+    }
+
+    private func fetchSteamGridDBArtIfNeeded(appName: String, appID: String, compositeKey: String) {
+        guard let apiKey = ConsoleSteamGridDBKeychain.loadAPIKey(), !apiKey.isEmpty else { return }
+
+        let needsGrid = loadLocalCustomArtwork(folder: "BoxArt", appID: appID, appName: appName) == nil
+            && loadSteamGridDBCachedArtwork(subfolder: "grids", appName: appName) == nil
+        let needsHero = loadLocalCustomArtwork(folder: "HeroArt", appID: appID, appName: appName) == nil
+            && loadSteamGridDBCachedArtwork(subfolder: "heroes", appName: appName) == nil
+
+        guard needsGrid || needsHero else { return }
+        guard !inFlightArtKeys.contains(compositeKey) else { return }
+        inFlightArtKeys.insert(compositeKey)
+
+        guard let encoded = appName.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              let searchURL = URL(string: "https://www.steamgriddb.com/api/v2/search/autocomplete/\(encoded)") else {
+            inFlightArtKeys.remove(compositeKey)
+            return
+        }
+
+        var searchReq = URLRequest(url: searchURL, timeoutInterval: 10)
+        searchReq.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+
+        URLSession.shared.dataTask(with: searchReq) { [weak self] data, _, _ in
+            guard let self else { return }
+            guard let data,
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let results = json["data"] as? [[String: Any]],
+                  let gameID = results.first?["id"] as? Int else {
+                DispatchQueue.main.async { self.inFlightArtKeys.remove(compositeKey) }
+                return
+            }
+
+            let group = DispatchGroup()
+
+            if needsGrid {
+                group.enter()
+                self.downloadFirstSteamGridAsset(
+                    endpoint: "https://www.steamgriddb.com/api/v2/grids/game/\(gameID)?dimensions=600x900",
+                    apiKey: apiKey,
+                    cacheURL: self.steamGridDBCacheURL(subfolder: "grids", appName: appName)
+                ) { image in
+                    defer { group.leave() }
+                    guard let image else { return }
+                    let accent = UIColor.extractAmbientAccent(from: image)
+                    DispatchQueue.main.async {
+                        let nsKey = compositeKey as NSString
+                        self.boxArtCache.setObject(image, forKey: nsKey)
+                        self.boxArtRevision += 1
+                        if let accent {
+                            self.ambientColorCache.setObject(accent, forKey: nsKey)
+                            if self.focusedApp?.compositeKey == compositeKey {
+                                self.ambientColor = accent
+                            }
+                        }
+                    }
+                }
+            }
+
+            if needsHero {
+                group.enter()
+                self.downloadFirstSteamGridAsset(
+                    endpoint: "https://www.steamgriddb.com/api/v2/heroes/game/\(gameID)",
+                    apiKey: apiKey,
+                    cacheURL: self.steamGridDBCacheURL(subfolder: "heroes", appName: appName)
+                ) { image in
+                    defer { group.leave() }
+                    guard let image else { return }
+                    let accent = UIColor.extractAmbientAccent(from: image)
+                    DispatchQueue.main.async {
+                        let nsKey = compositeKey as NSString
+                        self.heroArtCache.setObject(image, forKey: nsKey)
+                        self.heroArtRevision += 1
+                        if let accent {
+                            self.ambientColorCache.setObject(accent, forKey: nsKey)
+                            if self.focusedApp?.compositeKey == compositeKey {
+                                self.ambientColor = accent
+                            }
+                        }
+                    }
+                }
+            }
+
+            group.notify(queue: .main) {
+                self.inFlightArtKeys.remove(compositeKey)
+            }
+        }.resume()
+    }
+
+    private func downloadFirstSteamGridAsset(
+        endpoint: String,
+        apiKey: String,
+        cacheURL: URL?,
+        completion: @escaping (UIImage?) -> Void
+    ) {
+        guard let url = URL(string: endpoint) else {
+            completion(nil)
+            return
+        }
+        var req = URLRequest(url: url, timeoutInterval: 10)
+        req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+
+        URLSession.shared.dataTask(with: req) { data, _, _ in
+            guard let data,
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let items = json["data"] as? [[String: Any]],
+                  let imageURLString = items.first?["url"] as? String,
+                  let imageURL = URL(string: imageURLString) else {
+                completion(nil)
+                return
+            }
+
+            URLSession.shared.dataTask(with: imageURL) { imgData, _, _ in
+                guard let imgData, let image = UIImage(data: imgData) else {
+                    completion(nil)
+                    return
+                }
+                if let cacheURL {
+                    try? imgData.write(to: cacheURL, options: .atomic)
+                }
+                completion(image)
+            }.resume()
+        }.resume()
     }
 
     fileprivate func handleReceivedAsset(for app: TemporaryApp) {
-        guard let hostUUID = app.host?.uuid, let appID = app.id else { return }
+        guard let hostUUID = app.host?.uuid, let appID = app.id, let appName = app.name else { return }
         let key = "\(hostUUID):\(appID)" as NSString
         DispatchQueue.global(qos: .utility).async { [weak self] in
             guard let self else { return }
+            // Preserve user-supplied HD BoxArt or cached SteamGridDB art if present
+            if self.loadLocalCustomArtwork(folder: "BoxArt", appID: appID, appName: appName) != nil ||
+               self.loadSteamGridDBCachedArtwork(subfolder: "grids", appName: appName) != nil {
+                return
+            }
             if let decoded = ConsoleStreamHelper.decodeBoxArt(for: app) {
                 let extracted = UIColor.extractAmbientAccent(from: decoded)
                 DispatchQueue.main.async {

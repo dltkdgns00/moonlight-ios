@@ -17,6 +17,8 @@ struct ConsoleDashboardRootView: View {
     @State private var customResHeightText: String = ""
     @State private var customHostURLText: String = ""
     @State private var hostPINText: String = ""
+    @State private var librarySearchText: String = ""
+    @State private var steamGridDBKeyText: String = ""
 
     private var theme: ConsoleThemeDefinition { themeManager.currentTheme }
 
@@ -31,18 +33,26 @@ struct ConsoleDashboardRootView: View {
                 )
                 .padding(.top, 8)
 
-                Spacer(minLength: 4)
+                if !sessionVM.isGridView {
+                    Spacer(minLength: 4)
 
-                ConsoleHeroSpotlightView(
-                    sessionVM: sessionVM,
-                    theme: theme
-                )
-                .padding(.bottom, 4)
+                    ConsoleHeroSpotlightView(
+                        sessionVM: sessionVM,
+                        theme: theme
+                    )
+                    .padding(.bottom, 4)
 
-                ConsoleCarouselView(
-                    sessionVM: sessionVM,
-                    theme: theme
-                )
+                    ConsoleCarouselView(
+                        sessionVM: sessionVM,
+                        theme: theme
+                    )
+                } else {
+                    ConsoleAppGridView(
+                        sessionVM: sessionVM,
+                        theme: theme
+                    )
+                    .padding(.top, 8)
+                }
 
                 ConsoleBottomPromptBarView(
                     sessionVM: sessionVM,
@@ -235,6 +245,52 @@ struct ConsoleDashboardRootView: View {
                 hostPINText = ""
             }
         }
+        .alert("게임 라이브러리 검색", isPresented: $sessionVM.isPresentingSearchPrompt) {
+            TextField("게임 이름 입력", text: $librarySearchText)
+                .autocorrectionDisabled()
+            Button("취소", role: .cancel) { }
+            if !sessionVM.searchQuery.isEmpty {
+                Button("초기화", role: .destructive) {
+                    librarySearchText = ""
+                    sessionVM.clearSearchQuery()
+                }
+            }
+            Button("검색") {
+                sessionVM.setSearchQuery(librarySearchText)
+            }
+        } message: {
+            Text("표시할 게임 이름의 일부를 입력해 주세요.")
+        }
+        .onChange(of: sessionVM.isPresentingSearchPrompt) { presented in
+            if presented {
+                librarySearchText = sessionVM.searchQuery
+            }
+        }
+        .alert("SteamGridDB API 키 설정", isPresented: $sessionVM.isPresentingSteamGridDBKeyPrompt) {
+            SecureField("API 키 입력", text: $steamGridDBKeyText)
+                .keyboardType(.asciiCapable)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button("취소", role: .cancel) {
+                steamGridDBKeyText = ""
+            }
+            Button("삭제", role: .destructive) {
+                steamGridDBKeyText = ""
+                sessionVM.saveSteamGridDBKey("")
+            }
+            Button("저장") {
+                let key = steamGridDBKeyText
+                steamGridDBKeyText = ""
+                sessionVM.saveSteamGridDBKey(key)
+            }
+        } message: {
+            Text("고해상도 커버와 히어로 배너를 자동으로 불러옵니다. 키는 기기 Keychain에만 안전하게 저장됩니다.")
+        }
+        .onChange(of: sessionVM.isPresentingSteamGridDBKeyPrompt) { presented in
+            if presented {
+                steamGridDBKeyText = ""
+            }
+        }
     }
 }
 
@@ -246,7 +302,9 @@ struct ConsoleBackdropView: View {
 
     var body: some View {
         let focused = sessionVM.focusedApp
-        let artworkImage = focused.flatMap { sessionVM.cachedBoxArt(for: $0) }
+        let heroImage = focused.flatMap { sessionVM.cachedHeroArt(for: $0) }
+        let artworkImage = heroImage ?? focused.flatMap { sessionVM.cachedBoxArt(for: $0) }
+        let hasHero = (heroImage != nil)
         let ambient = theme.resolvedAmbientColor(artworkColor: sessionVM.ambientColor)
         let fallbackAccent = focused.map { Color.deterministicAccent(for: $0.name) } ?? theme.brandAccentColor
 
@@ -260,10 +318,10 @@ struct ConsoleBackdropView: View {
                         .aspectRatio(contentMode: .fill)
                         .frame(width: proxy.size.width, height: proxy.size.height)
                         .clipped()
-                        .blur(radius: theme.backdropBlurRadius, opaque: true)
-                        .scaleEffect(1.08)
-                        .opacity(0.62)
-                        .id("\(focused?.compositeKey ?? "none")-\(sessionVM.boxArtRevision)")
+                        .blur(radius: hasHero ? 3 : theme.backdropBlurRadius, opaque: true)
+                        .scaleEffect(hasHero ? 1.02 : 1.08)
+                        .opacity(hasHero ? 0.78 : 0.62)
+                        .id("\(focused?.compositeKey ?? "none")-\(sessionVM.boxArtRevision)-\(sessionVM.heroArtRevision)")
                         .transition(.opacity.animation(.easeInOut(duration: 0.38)))
                 } else {
                     RadialGradient(
@@ -473,53 +531,99 @@ struct ConsoleTopHUDView: View {
                 }
             }
 
-            // Row 2: Compact Library Filter Tabs (L1 / R1)
-            HStack(spacing: 4) {
-                ControllerButtonGlyph(
-                    kind: .l1,
-                    usesPlayStation: gamepadManager.usesPlayStationGlyphs,
-                    swapABXY: sessionVM.settingsState.swapABXYButtons,
-                    theme: theme
-                )
-                .opacity(0.78)
+            // Row 2: Compact Library Filter Tabs (L1 / R1) + Search & Grid Toggle
+            HStack(spacing: 8) {
+                HStack(spacing: 4) {
+                    ControllerButtonGlyph(
+                        kind: .l1,
+                        usesPlayStation: gamepadManager.usesPlayStationGlyphs,
+                        swapABXY: sessionVM.settingsState.swapABXYButtons,
+                        theme: theme
+                    )
+                    .opacity(0.78)
 
-                ForEach(sessionVM.availableFilterTabs) { tab in
-                    let isActive = (sessionVM.selectedTab == tab)
-                    Button {
-                        withAnimation(.spring(response: 0.24, dampingFraction: 0.84)) {
-                            sessionVM.selectFilterTab(tab)
-                        }
-                    } label: {
-                        Text(tab.rawValue)
-                            .font(.system(size: 11, weight: isActive ? .bold : .medium))
-                            .foregroundColor(isActive ? .white : theme.textMutedColor)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 3.5)
-                            .background(
-                                Group {
-                                    if isActive {
-                                        Capsule().fill(theme.brandAccentColor)
-                                    } else {
-                                        Capsule().fill(Color.clear)
+                    ForEach(sessionVM.availableFilterTabs) { tab in
+                        let isActive = (sessionVM.selectedTab == tab)
+                        Button {
+                            withAnimation(.spring(response: 0.24, dampingFraction: 0.84)) {
+                                sessionVM.selectFilterTab(tab)
+                            }
+                        } label: {
+                            Text(tab.rawValue)
+                                .font(.system(size: 11, weight: isActive ? .bold : .medium))
+                                .foregroundColor(isActive ? .white : theme.textMutedColor)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 3.5)
+                                .background(
+                                    Group {
+                                        if isActive {
+                                            Capsule().fill(theme.brandAccentColor)
+                                        } else {
+                                            Capsule().fill(Color.clear)
+                                        }
                                     }
-                                }
-                            )
+                                )
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
-                }
 
-                ControllerButtonGlyph(
-                    kind: .r1,
-                    usesPlayStation: gamepadManager.usesPlayStationGlyphs,
-                    swapABXY: sessionVM.settingsState.swapABXYButtons,
-                    theme: theme
-                )
-                .opacity(0.78)
+                    ControllerButtonGlyph(
+                        kind: .r1,
+                        usesPlayStation: gamepadManager.usesPlayStationGlyphs,
+                        swapABXY: sessionVM.settingsState.swapABXYButtons,
+                        theme: theme
+                    )
+                    .opacity(0.78)
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .background(theme.surfaceColor.opacity(theme.surfaceOpacity * 0.85), in: Capsule())
+                .overlay(Capsule().strokeBorder(theme.glassStrokeColor, lineWidth: 0.8))
+
+                // Search Pill
+                Button {
+                    sessionVM.isPresentingSearchPrompt = true
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 10.5, weight: .bold))
+                        if !sessionVM.searchQuery.isEmpty {
+                            Text(sessionVM.searchQuery)
+                                .font(.system(size: 10.5, weight: .bold))
+                                .lineLimit(1)
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 10))
+                                .onTapGesture {
+                                    sessionVM.clearSearchQuery()
+                                }
+                        }
+                    }
+                    .foregroundColor(!sessionVM.searchQuery.isEmpty ? .white : theme.textSecondaryColor)
+                    .padding(.horizontal, 9)
+                    .frame(height: 25)
+                    .background(
+                        (!sessionVM.searchQuery.isEmpty ? theme.brandAccentColor.opacity(0.85) : theme.surfaceColor.opacity(theme.surfaceOpacity * 0.85)),
+                        in: Capsule()
+                    )
+                    .overlay(Capsule().strokeBorder(theme.glassStrokeColor, lineWidth: 0.8))
+                }
+                .buttonStyle(.plain)
+
+                // Carousel <-> Grid View Toggle
+                Button {
+                    withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                        sessionVM.toggleLibraryLayout()
+                    }
+                } label: {
+                    Image(systemName: sessionVM.isGridView ? "rectangle.grid.1x2.fill" : "square.grid.2x2.fill")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundColor(sessionVM.isGridView ? theme.brandAccentColor : theme.textSecondaryColor)
+                        .frame(width: 28, height: 25)
+                        .background(theme.surfaceColor.opacity(theme.surfaceOpacity * 0.85), in: Capsule())
+                        .overlay(Capsule().strokeBorder(theme.glassStrokeColor, lineWidth: 0.8))
+                }
+                .buttonStyle(.plain)
             }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 3)
-            .background(theme.surfaceColor.opacity(theme.surfaceOpacity * 0.85), in: Capsule())
-            .overlay(Capsule().strokeBorder(theme.glassStrokeColor, lineWidth: 0.8))
         }
     }
 
@@ -736,6 +840,108 @@ struct ConsoleCarouselView: View {
                 }
             }
         }
+    }
+}
+
+struct ConsoleAppGridView: View {
+    @ObservedObject var sessionVM: ConsoleSessionViewModel
+    let theme: ConsoleThemeDefinition
+
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 14), count: 5)
+
+    var body: some View {
+        let apps = sessionVM.visibleApps
+        VStack(alignment: .leading, spacing: 6) {
+            if let focused = sessionVM.focusedApp {
+                HStack(spacing: 8) {
+                    Text(focused.name)
+                        .font(.system(size: 16, weight: .heavy))
+                        .foregroundColor(theme.textPrimaryColor)
+                        .lineLimit(1)
+                    if let host = sessionVM.selectedHost {
+                        Text(sessionVM.wakingHostUUID == host.uuid
+                             ? "깨우는 중 (\(sessionVM.wakingElapsedSeconds)s)"
+                             : (host.state == .offline ? "오프라인" : sessionVM.settingsState.compactSummaryText))
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundColor(host.state == .offline ? theme.offlineColor : theme.textSecondaryColor)
+                    }
+                    Spacer()
+                    Text("\(apps.count)개 게임")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(theme.textMutedColor)
+                }
+                .padding(.horizontal, 12)
+            }
+
+            if apps.isEmpty {
+                Spacer()
+                HStack {
+                    Spacer()
+                    VStack(spacing: 10) {
+                        Text(sessionVM.searchQuery.isEmpty ? "표시할 게임이 없습니다" : "'\(sessionVM.searchQuery)' 검색 결과가 없습니다")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundColor(theme.textPrimaryColor)
+                        if !sessionVM.searchQuery.isEmpty {
+                            Button("검색 초기화") {
+                                sessionVM.clearSearchQuery()
+                            }
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 8)
+                            .background(theme.brandAccentColor, in: Capsule())
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    Spacer()
+                }
+                Spacer()
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical, showsIndicators: false) {
+                        LazyVGrid(columns: columns, spacing: 16) {
+                            ForEach(apps) { app in
+                                let isFocused = (app.id == sessionVM.focusedApp?.id)
+                                ConsoleGameCardView(
+                                    app: app,
+                                    artwork: sessionVM.cachedBoxArt(for: app),
+                                    isFocused: isFocused,
+                                    theme: theme
+                                )
+                                .id(app.id)
+                                .onTapGesture {
+                                    if isFocused {
+                                        sessionVM.launchFocusedApp()
+                                    } else {
+                                        withAnimation(.spring(response: theme.springResponse, dampingFraction: theme.springDamping)) {
+                                            sessionVM.setFocusedApp(id: app.id)
+                                        }
+                                    }
+                                }
+                                .onLongPressGesture(minimumDuration: 0.45) {
+                                    sessionVM.setFocusedApp(id: app.id)
+                                    sessionVM.openQuickActionsForFocusedApp()
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                    }
+                    .onAppear {
+                        if let targetID = sessionVM.focusedApp?.id {
+                            proxy.scrollTo(targetID, anchor: .center)
+                        }
+                    }
+                    .onChange(of: sessionVM.focusedAppID) { newID in
+                        guard let newID else { return }
+                        withAnimation(.spring(response: theme.springResponse, dampingFraction: theme.springDamping)) {
+                            proxy.scrollTo(newID, anchor: .center)
+                        }
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 

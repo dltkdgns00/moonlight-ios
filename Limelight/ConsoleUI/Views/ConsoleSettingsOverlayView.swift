@@ -170,7 +170,7 @@ private struct SettingsRowView: View {
                     }
                 }
 
-                if isFocused && row != .customWolURL && row != .customShutdownURL && row != .windowsPin {
+                if isFocused && row != .customWolURL && row != .customShutdownURL && row != .windowsPin && row != .steamGridDBKey {
                     Button {
                         ConsoleInputRouter.adjustSetting(row: row, delta: -1, sessionVM: sessionVM, themeManager: themeManager)
                     } label: {
@@ -191,7 +191,7 @@ private struct SettingsRowView: View {
                             .fill(isHighlightedValue ? theme.brandAccentColor : Color.white.opacity(0.10))
                     )
 
-                if isFocused && row != .customWolURL && row != .customShutdownURL && row != .windowsPin {
+                if isFocused && row != .customWolURL && row != .customShutdownURL && row != .windowsPin && row != .steamGridDBKey {
                     Button {
                         ConsoleInputRouter.adjustSetting(row: row, delta: 1, sessionVM: sessionVM, themeManager: themeManager)
                     } label: {
@@ -238,6 +238,7 @@ private struct SettingsRowView: View {
         case .customWolURL: return "HTTP WOL URL 설정"
         case .customShutdownURL: return "HTTP 종료 URL 설정"
         case .windowsPin: return "Windows PIN 설정"
+        case .steamGridDBKey: return "고해상도 아트 (SteamGridDB)"
         case .showHiddenApps: return "라이브러리에 숨긴 게임 탭 표시"
         }
     }
@@ -267,6 +268,8 @@ private struct SettingsRowView: View {
                 return "\(host.name): Keychain 안전 저장 (잠금 해제 매크로용)"
             }
             return "잠금 해제 후 실행 시 자동 입력할 Windows PIN (기기에만 저장)"
+        case .steamGridDBKey:
+            return "API 키 등록 또는 파일 앱 > Moonlight > BoxArt / HeroArt 폴더 사용"
         default: return nil
         }
     }
@@ -306,6 +309,8 @@ private struct SettingsRowView: View {
             return (sessionVM.selectedHost?.hasCustomShutdownURL == true) ? "편집" : "등록"
         case .windowsPin:
             return (sessionVM.selectedHost?.hasSavedPIN == true) ? "변경" : "등록"
+        case .steamGridDBKey:
+            return sessionVM.hasSteamGridDBKey ? "변경" : "등록"
         case .showHiddenApps: return sessionVM.showHiddenApps ? "표시 중" : "숨김"
         }
     }
@@ -320,6 +325,7 @@ private struct SettingsRowView: View {
         case .customWolURL: return sessionVM.selectedHost?.hasCustomWolURL == true
         case .customShutdownURL: return sessionVM.selectedHost?.hasCustomShutdownURL == true
         case .windowsPin: return sessionVM.selectedHost?.hasSavedPIN == true
+        case .steamGridDBKey: return sessionVM.hasSteamGridDBKey
         case .showHiddenApps: return sessionVM.showHiddenApps
         default: return isFocused
         }

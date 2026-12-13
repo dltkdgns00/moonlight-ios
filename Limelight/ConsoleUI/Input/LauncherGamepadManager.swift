@@ -162,6 +162,8 @@ enum GamepadCommand {
     case tertiaryAction   // Y (top face button)
     case previousTab      // L1 / LB
     case nextTab          // R1 / RB
+    case jumpBackward     // L2 / LT
+    case jumpForward      // R2 / RT
     case toggleSettings   // Menu (Options / ≡)
     case openHostSwitcher // Select / Options
 }
@@ -190,6 +192,8 @@ final class LauncherGamepadManager: ObservableObject {
     private var prevY = false
     private var prevL1 = false
     private var prevR1 = false
+    private var prevL2 = false
+    private var prevR2 = false
     private var prevMenu = false
     private var prevOptions = false
 
@@ -388,6 +392,8 @@ final class LauncherGamepadManager: ObservableObject {
         let nowY = swapABXYButtons ? pad.buttonX.isPressed : pad.buttonY.isPressed
         let nowL1 = pad.leftShoulder.isPressed
         let nowR1 = pad.rightShoulder.isPressed
+        let nowL2 = pad.leftTrigger.value > (prevL2 ? 0.25 : 0.65)
+        let nowR2 = pad.rightTrigger.value > (prevR2 ? 0.25 : 0.65)
         let nowMenu = pad.buttonMenu.isPressed
         let nowOptions = pad.buttonOptions?.isPressed ?? false
 
@@ -397,6 +403,8 @@ final class LauncherGamepadManager: ObservableObject {
         if nowY && !prevY { emitCommand(.tertiaryAction, hapticStyle: .impact) }
         if nowL1 && !prevL1 { emitCommand(.previousTab, hapticStyle: .selection) }
         if nowR1 && !prevR1 { emitCommand(.nextTab, hapticStyle: .selection) }
+        if nowL2 && !prevL2 { emitCommand(.jumpBackward, hapticStyle: .selection) }
+        if nowR2 && !prevR2 { emitCommand(.jumpForward, hapticStyle: .selection) }
         if nowMenu && !prevMenu { emitCommand(.toggleSettings, hapticStyle: .impact) }
         if nowOptions && !prevOptions { emitCommand(.openHostSwitcher, hapticStyle: .impact) }
 
@@ -406,6 +414,8 @@ final class LauncherGamepadManager: ObservableObject {
         prevY = nowY
         prevL1 = nowL1
         prevR1 = nowR1
+        prevL2 = nowL2
+        prevR2 = nowR2
         prevMenu = nowMenu
         prevOptions = nowOptions
 
@@ -475,6 +485,8 @@ final class LauncherGamepadManager: ObservableObject {
         prevY = false
         prevL1 = false
         prevR1 = false
+        prevL2 = false
+        prevR2 = false
         prevMenu = false
         prevOptions = false
         activeDirection = nil
@@ -486,7 +498,7 @@ final class LauncherGamepadManager: ObservableObject {
 
     private func emitCommand(_ command: GamepadCommand, hapticStyle: HapticStyle) {
         switch command {
-        case .move:
+        case .move, .jumpBackward, .jumpForward:
             ConsoleSoundEngine.shared.play(.navigate)
         case .previousTab, .nextTab:
             ConsoleSoundEngine.shared.play(.tab)

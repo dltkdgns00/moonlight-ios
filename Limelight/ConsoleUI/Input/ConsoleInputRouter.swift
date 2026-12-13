@@ -35,6 +35,7 @@ enum SettingsRowID: Equatable, Identifiable {
     case customWolURL
     case customShutdownURL
     case windowsPin
+    case steamGridDBKey
     case showHiddenApps
 
     var id: String {
@@ -60,6 +61,7 @@ enum SettingsRowID: Equatable, Identifiable {
         case .customWolURL: return "customWolURL"
         case .customShutdownURL: return "customShutdownURL"
         case .windowsPin: return "windowsPin"
+        case .steamGridDBKey: return "steamGridDBKey"
         case .showHiddenApps: return "showHiddenApps"
         }
     }
@@ -71,7 +73,7 @@ enum SettingsRowID: Equatable, Identifiable {
         case .inputAudio:
             return [.playAudioOnPC, .onscreenControls, .touchMode, .multiController, .swapABXY, .btMouse, .statsOverlay]
         case .theme:
-            return [.themeSelector, .reloadCustomThemes, .uiSoundEffects, .customWolURL, .customShutdownURL, .windowsPin, .showHiddenApps]
+            return [.themeSelector, .reloadCustomThemes, .uiSoundEffects, .customWolURL, .customShutdownURL, .windowsPin, .steamGridDBKey, .showHiddenApps]
         }
     }
 }
@@ -90,11 +92,15 @@ final class ConsoleInputRouter {
         if sessionVM.isPresentingAddHostPrompt ||
            sessionVM.isPresentingCustomResolutionPrompt ||
            sessionVM.isPresentingCustomHostURLPrompt ||
-           sessionVM.isPresentingHostPINPrompt {
+           sessionVM.isPresentingHostPINPrompt ||
+           sessionVM.isPresentingSearchPrompt ||
+           sessionVM.isPresentingSteamGridDBKeyPrompt {
             if case .cancelOrBack = command {
                 sessionVM.isPresentingAddHostPrompt = false
                 sessionVM.isPresentingCustomResolutionPrompt = false
                 sessionVM.isPresentingCustomHostURLPrompt = false
+                sessionVM.isPresentingSearchPrompt = false
+                sessionVM.isPresentingSteamGridDBKeyPrompt = false
                 sessionVM.cancelHostPINPrompt()
             }
             return
@@ -332,6 +338,11 @@ final class ConsoleInputRouter {
                 sessionVM.beginEditingHostPIN()
             }
 
+        case .steamGridDBKey:
+            if delta == 0 {
+                sessionVM.beginEditingSteamGridDBKey()
+            }
+
         case .showHiddenApps:
             sessionVM.toggleShowHiddenApps()
         }
@@ -357,6 +368,8 @@ final class ConsoleInputRouter {
             sessionVM.beginEditingCustomHostURL(kind: .shutdown)
         case .windowsPin:
             sessionVM.beginEditingHostPIN()
+        case .steamGridDBKey:
+            sessionVM.beginEditingSteamGridDBKey()
         default:
             adjustSetting(row: row, delta: 1, sessionVM: sessionVM, themeManager: themeManager)
         }
@@ -406,6 +419,10 @@ final class ConsoleInputRouter {
             sessionVM.moveFocus(delta: -1)
         case .move(.right):
             sessionVM.moveFocus(delta: 1)
+        case .jumpBackward:
+            sessionVM.moveFocus(delta: -5)
+        case .jumpForward:
+            sessionVM.moveFocus(delta: 5)
         case .previousTab:
             sessionVM.cycleFilterTab(forward: false)
         case .nextTab:
@@ -427,11 +444,16 @@ final class ConsoleInputRouter {
         case .toggleSettings:
             sessionVM.overlayMode = .settings
         case .move(.up):
+            if sessionVM.isGridView, sessionVM.moveGridRow(delta: -1) {
+                return
+            }
             if sessionVM.selectedHost?.state == .online {
                 sessionVM.requestShutdownConfirmation()
             }
         case .move(.down):
-            break
+            if sessionVM.isGridView {
+                _ = sessionVM.moveGridRow(delta: 1)
+            }
         }
     }
 }
