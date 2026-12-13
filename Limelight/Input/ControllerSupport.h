@@ -6,6 +6,7 @@
 //  Copyright (c) 2014 Moonlight Stream. All rights reserved.
 //
 
+#import <GameController/GameController.h>
 #import "StreamConfiguration.h"
 #import "Controller.h"
 
@@ -17,12 +18,19 @@
 - (void) mousePresenceChanged;
 - (void) streamExitRequested;
 
+@optional
+- (void) quickMenuHoldStateChanged:(BOOL)holding controller:(GCController*)controller fromHomeButton:(BOOL)fromHomeButton;
+- (void) quickMenuGamepadCommand:(NSInteger)commandCode;
+
 @end
 
 @interface ControllerSupport : NSObject
 
+@property (nonatomic, assign) BOOL quickMenuActive;
+
 -(id) initWithConfig:(StreamConfiguration*)streamConfig delegate:(id<ControllerSupportDelegate>)delegate;
 -(void) connectionEstablished;
+-(void) emitBriefSpecialButtonTap;
 
 -(void) initAutoOnScreenControlMode:(OnScreenControls*)osc;
 -(void) cleanup;

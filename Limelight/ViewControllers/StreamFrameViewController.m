@@ -12,6 +12,9 @@
 #import "StreamManager.h"
 #import "ControllerSupport.h"
 #import "DataManager.h"
+#import "ConsoleStreamHelper.h"
+#import "TemporaryHost.h"
+#import "Moonlight-Swift.h"
 
 #include <sys/socket.h>
 #include <netinet/in.h>
@@ -50,6 +53,7 @@
     
 #if !TARGET_OS_TV
     UIScreenEdgePanGestureRecognizer *_exitSwipeRecognizer;
+    StreamQuickMenuCoordinator *_quickMenuCoordinator;
 #endif
 }
 
@@ -143,7 +147,7 @@
 #if TARGET_OS_TV
     [_tipLabel setText:@"Tip: Tap the Play/Pause button on the Apple TV Remote to disconnect from your PC"];
 #else
-    [_tipLabel setText:@"Tip: Swipe from the left edge to disconnect from your PC"];
+    [_tipLabel setText:@"Tip: Hold Home button (or L1+R1+Menu) for Quick Menu · Swipe left edge to disconnect"];
 #endif
     
     [_tipLabel sizeToFit];
@@ -209,7 +213,111 @@
     [self.view addSubview:_stageLabel];
     [self.view addSubview:_spinner];
     [self.view addSubview:_tipLabel];
+
+#if !TARGET_OS_TV
+    [self setupQuickMenuOverlay];
+#endif
 }
+
+#if !TARGET_OS_TV
+- (void)setupQuickMenuOverlay {
+    NSString *appName = self.streamConfig.appName ?: @"Streaming";
+    OnScreenControlsLevel initialOsc = [_streamView getCurrentOscState];
+    _quickMenuCoordinator = [[StreamQuickMenuCoordinator alloc] initWithAppName:appName
+                                                                   statsEnabled:_settings.statsOverlay
+                                                                    oscLevelRaw:(NSInteger)initialOsc
+                                                                       swapABXY:_settings.swapABXYButtons];
+    [_quickMenuCoordinator attachTo:self];
+
+    __weak typeof(self) weakSelf = self;
+    _quickMenuCoordinator.onMenuActiveChanged = ^(BOOL active) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) { return; }
+        strongSelf->_controllerSupport.quickMenuActive = active;
+        if (active) {
+            [strongSelf->_quickMenuCoordinator syncKeyboardVisible:[strongSelf->_streamView isSoftKeyboardVisible]];
+        }
+    };
+    _quickMenuCoordinator.onShortHomeTap = ^{
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) { return; }
+        [strongSelf->_controllerSupport emitBriefSpecialButtonTap];
+    };
+    _quickMenuCoordinator.onToggleStats = ^(BOOL enabled) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) { return; }
+        [strongSelf->_statsUpdateTimer invalidate];
+        strongSelf->_statsUpdateTimer = nil;
+        if (enabled) {
+            [strongSelf updateStatsOverlay];
+            strongSelf->_statsUpdateTimer = [NSTimer scheduledTimerWithTimeInterval:1.0f
+                                                                             target:strongSelf
+                                                                           selector:@selector(updateStatsOverlay)
+                                                                           userInfo:nil
+                                                                            repeats:YES];
+        } else {
+            [strongSelf updateOverlayText:nil];
+        }
+    };
+    _quickMenuCoordinator.onToggleKeyboard = ^BOOL{
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) { return NO; }
+        BOOL wasVisible = [strongSelf->_streamView isSoftKeyboardVisible];
+        [strongSelf->_streamView toggleSoftKeyboard];
+        return !wasVisible;
+    };
+    _quickMenuCoordinator.onSendSavedPIN = ^(NSString *pin) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) { return; }
+        [strongSelf->_streamView sendTextInput:pin pressReturn:YES];
+    };
+    _quickMenuCoordinator.onCycleOSC = ^NSInteger{
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) { return 0; }
+        return (NSInteger)[strongSelf->_streamView cycleOnScreenControlsLevel];
+    };
+    _quickMenuCoordinator.onDisconnect = ^{
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) { return; }
+        [strongSelf returnToMainFrame];
+    };
+    _quickMenuCoordinator.onQuitAppAndDisconnect = ^{
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) { return; }
+        NSString *hostUUID = StreamQuickMenuCoordinator.activeHostUUID;
+        [strongSelf->_streamMan stopStream];
+
+        TemporaryHost *targetHost = nil;
+        if (hostUUID != nil) {
+            NSArray<TemporaryHost *> *hosts = [[[DataManager alloc] init] getHosts];
+            for (TemporaryHost *h in hosts) {
+                if ([h.uuid isEqualToString:hostUUID]) {
+                    targetHost = h;
+                    break;
+                }
+            }
+        }
+        if (targetHost == nil) {
+            [strongSelf returnToMainFrame];
+            return;
+        }
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [ConsoleStreamHelper quitRunningAppForHost:targetHost
+                                      discoveryManager:nil
+                                            completion:^(BOOL success, NSString * _Nullable errorMessage) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    [strongSelf returnToMainFrame];
+                });
+            }];
+        });
+    };
+    _quickMenuCoordinator.onShutdownPCAndDisconnect = ^{
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) { return; }
+        [strongSelf returnToMainFrame];
+    };
+}
+#endif
 
 - (UIView *)viewForZoomingInScrollView:(UIScrollView *)scrollView {
     return _streamView;
@@ -218,6 +326,10 @@
 - (void)willMoveToParentViewController:(UIViewController *)parent {
     // Only cleanup when we're being destroyed
     if (parent == nil) {
+#if !TARGET_OS_TV
+        [_quickMenuCoordinator cleanup];
+        _quickMenuCoordinator = nil;
+#endif
         [_controllerSupport cleanup];
         [UIApplication sharedApplication].idleTimerDisabled = NO;
         [_streamMan stopStream];
@@ -309,6 +421,10 @@
     // Reset display mode back to default
     [self updatePreferredDisplayMode:NO];
     
+#if !TARGET_OS_TV
+    [_quickMenuCoordinator cleanup];
+    _controllerSupport.quickMenuActive = NO;
+#endif
     [_statsUpdateTimer invalidate];
     _statsUpdateTimer = nil;
     
@@ -652,6 +768,16 @@
     
     [self returnToMainFrame];
 }
+
+#if !TARGET_OS_TV
+- (void)quickMenuHoldStateChanged:(BOOL)holding controller:(GCController *)controller fromHomeButton:(BOOL)fromHomeButton {
+    [_quickMenuCoordinator updateHoldState:holding controller:controller fromHomeButton:fromHomeButton];
+}
+
+- (void)quickMenuGamepadCommand:(NSInteger)commandCode {
+    [_quickMenuCoordinator handleGamepadCommand:commandCode];
+}
+#endif
 
 - (void)userInteractionBegan {
     // Disable hiding home bar when user is interacting.

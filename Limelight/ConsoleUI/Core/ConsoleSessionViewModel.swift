@@ -1593,10 +1593,13 @@ final class ConsoleSessionViewModel: ObservableObject {
 
     private func performStreamLaunch(rawApp: TemporaryApp) {
         if let hostUUID = rawApp.host?.uuid, let appID = rawApp.id {
+            StreamQuickMenuCoordinator.activeHostUUID = hostUUID
             recordPlayed(compositeKey: "\(hostUUID):\(appID)")
             var map = (UserDefaults.standard.dictionary(forKey: Keys.lastFocusedAppByHost) as? [String: String]) ?? [:]
             map[hostUUID] = appID
             UserDefaults.standard.set(map, forKey: Keys.lastFocusedAppByHost)
+        } else {
+            StreamQuickMenuCoordinator.activeHostUUID = selectedHost?.uuid
         }
         let config = ConsoleStreamHelper.buildStreamConfiguration(for: rawApp)
         onLaunchStream?(config)

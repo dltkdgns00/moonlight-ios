@@ -46,6 +46,16 @@ static const double MOUSE_SPEED_DIVISOR = 1.25;
     char _controllerNumbers;
     bool _multiController;
     bool _swapABXYButtons;
+    BOOL _quickMenuActive;
+    BOOL _homeHoldActive;
+    BOOL _comboHoldActive;
+    BOOL _qmPrevUp;
+    BOOL _qmPrevDown;
+    BOOL _qmPrevLeft;
+    BOOL _qmPrevRight;
+    BOOL _qmPrevConfirm;
+    BOOL _qmPrevCancel;
+    int _qmStickYDir;
 }
 
 // UPDATE_BUTTON_FLAG(controller, flag, pressed)
@@ -721,6 +731,78 @@ static const double MOUSE_SPEED_DIVISOR = 1.25;
             }
             
             controller.extendedGamepad.valueChangedHandler = ^(GCExtendedGamepad *gamepad, GCControllerElement *element) {
+                BOOL homePressed = NO;
+                if (@available(iOS 14.0, tvOS 14.0, *)) {
+                    homePressed = (gamepad.buttonHome != nil && gamepad.buttonHome.pressed);
+                }
+                BOOL comboPressed = (gamepad.leftShoulder.pressed && gamepad.rightShoulder.pressed && gamepad.buttonMenu.pressed);
+
+                if (homePressed != self->_homeHoldActive) {
+                    self->_homeHoldActive = homePressed;
+                    if ([self->_delegate respondsToSelector:@selector(quickMenuHoldStateChanged:controller:fromHomeButton:)]) {
+                        GCController *ctrl = gamepad.controller;
+                        dispatch_async(dispatch_get_main_queue(), ^{
+                            [self->_delegate quickMenuHoldStateChanged:homePressed controller:ctrl fromHomeButton:YES];
+                        });
+                    }
+                } else if (!self->_homeHoldActive && comboPressed != self->_comboHoldActive) {
+                    self->_comboHoldActive = comboPressed;
+                    if ([self->_delegate respondsToSelector:@selector(quickMenuHoldStateChanged:controller:fromHomeButton:)]) {
+                        GCController *ctrl = gamepad.controller;
+                        dispatch_async(dispatch_get_main_queue(), ^{
+                            [self->_delegate quickMenuHoldStateChanged:comboPressed controller:ctrl fromHomeButton:NO];
+                        });
+                    }
+                }
+
+                if (self->_quickMenuActive) {
+                    float stickY = gamepad.leftThumbstick.yAxis.value;
+                    int stickDir = self->_qmStickYDir;
+                    if (stickY > 0.65f) {
+                        stickDir = 1;
+                    } else if (stickY < -0.65f) {
+                        stickDir = -1;
+                    } else if (fabsf(stickY) < 0.30f) {
+                        stickDir = 0;
+                    }
+                    BOOL stickUpEdge = (stickDir == 1 && self->_qmStickYDir != 1);
+                    BOOL stickDownEdge = (stickDir == -1 && self->_qmStickYDir != -1);
+                    self->_qmStickYDir = stickDir;
+
+                    BOOL nowUp = gamepad.dpad.up.pressed;
+                    BOOL nowDown = gamepad.dpad.down.pressed;
+                    BOOL nowLeft = gamepad.dpad.left.pressed;
+                    BOOL nowRight = gamepad.dpad.right.pressed;
+                    BOOL nowConfirm = self->_swapABXYButtons ? gamepad.buttonB.pressed : gamepad.buttonA.pressed;
+                    BOOL nowCancel = (self->_swapABXYButtons ? gamepad.buttonA.pressed : gamepad.buttonB.pressed) || gamepad.buttonMenu.pressed;
+
+                    BOOL upEdge = (nowUp && !self->_qmPrevUp) || stickUpEdge;
+                    BOOL downEdge = (nowDown && !self->_qmPrevDown) || stickDownEdge;
+                    BOOL leftEdge = (nowLeft && !self->_qmPrevLeft);
+                    BOOL rightEdge = (nowRight && !self->_qmPrevRight);
+                    BOOL confirmEdge = (nowConfirm && !self->_qmPrevConfirm);
+                    BOOL cancelEdge = (nowCancel && !self->_qmPrevCancel);
+
+                    self->_qmPrevUp = nowUp;
+                    self->_qmPrevDown = nowDown;
+                    self->_qmPrevLeft = nowLeft;
+                    self->_qmPrevRight = nowRight;
+                    self->_qmPrevConfirm = nowConfirm;
+                    self->_qmPrevCancel = nowCancel;
+
+                    if ([self->_delegate respondsToSelector:@selector(quickMenuGamepadCommand:)]) {
+                        dispatch_async(dispatch_get_main_queue(), ^{
+                            if (upEdge) [self->_delegate quickMenuGamepadCommand:0];
+                            if (downEdge) [self->_delegate quickMenuGamepadCommand:1];
+                            if (leftEdge) [self->_delegate quickMenuGamepadCommand:2];
+                            if (rightEdge) [self->_delegate quickMenuGamepadCommand:3];
+                            if (confirmEdge) [self->_delegate quickMenuGamepadCommand:4];
+                            if (cancelEdge) [self->_delegate quickMenuGamepadCommand:5];
+                        });
+                    }
+                    return;
+                }
+
                 Controller* limeController = [self->_controllers objectForKey:[NSNumber numberWithInteger:gamepad.controller.playerIndex]];
                 short leftStickX, leftStickY;
                 short rightStickX, rightStickY;
@@ -769,10 +851,7 @@ static const double MOUSE_SPEED_DIVISOR = 1.25;
                 }
                 
                 if (@available(iOS 14.0, tvOS 14.0, *)) {
-                    // Home/Guide button is optional (only present on Xbox One S and PS4 gamepads)
-                    if (gamepad.buttonHome != nil) {
-                        UPDATE_BUTTON_FLAG(limeController, SPECIAL_FLAG, gamepad.buttonHome.pressed);
-                    }
+                    // Home/Guide button hold is routed to Quick Menu hold gauge (short tap calls emitBriefSpecialButtonTap)
                     
                     // Xbox One/Series controllers
                     if (gamepad.controller.physicalInputProfile.buttons[GCInputXboxPaddleOne]) {
@@ -1231,8 +1310,52 @@ static const double MOUSE_SPEED_DIVISOR = 1.25;
     }
 }
 
+-(void) setQuickMenuActive:(BOOL)quickMenuActive
+{
+    _quickMenuActive = quickMenuActive;
+    _qmPrevUp = NO;
+    _qmPrevDown = NO;
+    _qmPrevLeft = NO;
+    _qmPrevRight = NO;
+    _qmPrevConfirm = NO;
+    _qmPrevCancel = NO;
+    _qmStickYDir = 0;
+
+    if (quickMenuActive) {
+        NSArray<Controller*> *activeControllers = [_controllers allValues];
+        for (Controller* controller in activeControllers) {
+            @synchronized(controller) {
+                controller.lastButtonFlags = 0;
+                controller.emulatingButtonFlags = 0;
+            }
+            [self updateLeftStick:controller x:0 y:0];
+            [self updateRightStick:controller x:0 y:0];
+            [self updateTriggers:controller left:0 right:0];
+            [self updateFinished:controller];
+        }
+    }
+}
+
+-(void) emitBriefSpecialButtonTap
+{
+    Controller* limeController = [[_controllers allValues] firstObject];
+    if (limeController == nil) {
+        return;
+    }
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
+        [self setButtonFlag:limeController flags:SPECIAL_FLAG];
+        [self updateFinished:limeController];
+        usleep(80 * 1000);
+        [self clearButtonFlag:limeController flags:SPECIAL_FLAG];
+        [self updateFinished:limeController];
+    });
+}
+
 -(void) cleanup
 {
+    _quickMenuActive = NO;
+    _homeHoldActive = NO;
+    _comboHoldActive = NO;
     [[NSNotificationCenter defaultCenter] removeObserver:_controllerConnectObserver];
     [[NSNotificationCenter defaultCenter] removeObserver:_controllerDisconnectObserver];
     [[NSNotificationCenter defaultCenter] removeObserver:_mouseConnectObserver];

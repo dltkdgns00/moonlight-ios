@@ -42,7 +42,7 @@ NS_ASSUME_NONNULL_BEGIN
                  completion:(void (^)(BOOL success, NSSet<TemporaryApp *> * _Nullable apps, NSString * _Nullable errorMessage))completion;
 
 + (void)quitRunningAppForHost:(TemporaryHost *)host
-             discoveryManager:(DiscoveryManager *)discMan
+             discoveryManager:(nullable DiscoveryManager *)discMan
                    completion:(void (^)(BOOL success, NSString * _Nullable errorMessage))completion;
 
 + (void)unlockHost:(TemporaryHost *)host

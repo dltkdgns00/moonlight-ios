@@ -36,6 +36,7 @@
 		A1B2C3D4000000000000010C /* ConsoleSettingsOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4000000000000000C /* ConsoleSettingsOverlayView.swift */; };
 		A1B2C3D4000000000000010D /* ConsoleActionModalView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4000000000000000D /* ConsoleActionModalView.swift */; };
 		A1B2C3D4000000000000010E /* ConsoleSoundEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4000000000000000E /* ConsoleSoundEngine.swift */; };
+		A1B2C3D4000000000000010F /* StreamQuickMenuView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4000000000000000F /* StreamQuickMenuView.swift */; };
 		DC1F5A07206436B20037755F /* ConnectionHelper.m in Sources */ = {isa = PBXBuildFile; fileRef = DC1F5A06206436B20037755F /* ConnectionHelper.m */; };
 		F74BEF9C2C1A705600224667 /* OpenSSL in Frameworks */ = {isa = PBXBuildFile; productRef = F74BEF9B2C1A705600224667 /* OpenSSL */; };
 		FB1A674D2131E65900507771 /* KeyboardSupport.m in Sources */ = {isa = PBXBuildFile; fileRef = FB1A674C2131E65900507771 /* KeyboardSupport.m */; };
@@ -164,6 +165,7 @@
 		A1B2C3D4000000000000000C /* ConsoleSettingsOverlayView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ConsoleSettingsOverlayView.swift; sourceTree = "<group>"; };
 		A1B2C3D4000000000000000D /* ConsoleActionModalView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ConsoleActionModalView.swift; sourceTree = "<group>"; };
 		A1B2C3D4000000000000000E /* ConsoleSoundEngine.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ConsoleSoundEngine.swift; sourceTree = "<group>"; };
+		A1B2C3D4000000000000000F /* StreamQuickMenuView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = StreamQuickMenuView.swift; sourceTree = "<group>"; };
 		D4746EEA1CBC740C006FB401 /* Moonlight-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "Moonlight-Bridging-Header.h"; path = "Input/Moonlight-Bridging-Header.h"; sourceTree = "<group>"; };
 		DC1F5A05206436B10037755F /* ConnectionHelper.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = ConnectionHelper.h; sourceTree = "<group>"; };
 		DC1F5A06206436B20037755F /* ConnectionHelper.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = ConnectionHelper.m; sourceTree = "<group>"; };
@@ -374,6 +376,7 @@
 				A1B2C3D4000000000000000B /* ConsoleHostOverlayView.swift */,
 				A1B2C3D4000000000000000C /* ConsoleSettingsOverlayView.swift */,
 				A1B2C3D4000000000000000D /* ConsoleActionModalView.swift */,
+				A1B2C3D4000000000000000F /* StreamQuickMenuView.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -826,6 +829,7 @@
 				A1B2C3D4000000000000010C /* ConsoleSettingsOverlayView.swift in Sources */,
 				A1B2C3D4000000000000010D /* ConsoleActionModalView.swift in Sources */,
 				A1B2C3D4000000000000010E /* ConsoleSoundEngine.swift in Sources */,
+				A1B2C3D4000000000000010F /* StreamQuickMenuView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
