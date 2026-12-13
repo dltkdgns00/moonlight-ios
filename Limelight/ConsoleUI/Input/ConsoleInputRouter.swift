@@ -217,7 +217,7 @@ final class ConsoleInputRouter {
             sessionVM.saveSettingsAndClose()
 
         case .tertiaryAction:
-            sessionVM.applyiPhone16ProOptimalPreset()
+            sessionVM.applyDeviceOptimalPreset()
 
         default:
             break
@@ -232,7 +232,7 @@ final class ConsoleInputRouter {
     ) {
         switch row {
         case .optimalPreset:
-            if delta != 0 { sessionVM.applyiPhone16ProOptimalPreset() }
+            if delta != 0 { sessionVM.applyDeviceOptimalPreset() }
 
         case .resolution:
             var available = ConsoleSettingsState.ResolutionPreset.allCases
@@ -355,7 +355,7 @@ final class ConsoleInputRouter {
     ) {
         switch row {
         case .optimalPreset:
-            sessionVM.applyiPhone16ProOptimalPreset()
+            sessionVM.applyDeviceOptimalPreset()
         case .resolution:
             if sessionVM.settingsState.resolutionPreset == .custom {
                 sessionVM.isPresentingCustomResolutionPrompt = true

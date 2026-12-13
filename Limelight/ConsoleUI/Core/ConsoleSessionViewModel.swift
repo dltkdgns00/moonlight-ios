@@ -2005,25 +2005,24 @@ final class ConsoleSessionViewModel: ObservableObject {
         showToast("설정이 저장되었습니다", icon: "checkmark.circle.fill", accent: true)
     }
 
-    func applyiPhone16ProOptimalPreset() {
-        let maxFPS = min(120, ConsoleStreamHelper.maximumDisplayFPS())
-        let dims = ConsoleSettingsState.dimensions(for: .fullScreen, customWidth: 0, customHeight: 0)
+    func applyDeviceOptimalPreset() {
+        let profile = ConsoleDeviceProfile.current
         settingsState.resolutionPreset = .fullScreen
-        settingsState.width = dims.0
-        settingsState.height = dims.1
-        settingsState.framerate = maxFPS >= 120 ? 120 : 60
+        settingsState.width = profile.fullWidth
+        settingsState.height = profile.fullHeight
+        settingsState.framerate = profile.targetFPS
         settingsState.bitrateKbps = ConsoleStreamHelper.recommendedBitrateKbps(
-            forWidth: dims.0,
-            height: dims.1,
+            forWidth: profile.fullWidth,
+            height: profile.fullHeight,
             fps: settingsState.framerate
         )
         // Snap to bitrate table
         settingsState.bitrateKbps = ConsoleSettingsState.bitrateTableKbps.first(where: { settingsState.bitrateKbps <= $0 }) ?? 60000
-        settingsState.enableHdr = ConsoleStreamHelper.supportsHDR10()
+        settingsState.enableHdr = profile.supportsHDR
         settingsState.preferredCodec = ConsoleStreamHelper.supportsHardwareAV1() ? .av1 : (ConsoleStreamHelper.supportsHardwareHEVC() ? .hevc : .auto)
-        settingsState.onscreenControls = 0 // Off for Backbone Pro physical play
+        settingsState.onscreenControls = 0 // Off for physical controller play
         settingsState.useFramePacing = false // Lowest latency
-        showToast("iPhone 16 Pro + Backbone Pro 최적 프리셋 적용", icon: "sparkles", accent: true)
+        showToast(profile.toastSummary, icon: "sparkles", accent: true)
     }
 
     func applyCustomResolution(width: Int, height: Int) {

@@ -112,8 +112,8 @@ struct ConsoleSettingsOverlayView: View {
                             )
                         }
                     }
-                    PromptHintItem(kind: .y, title: "iPhone 16 Pro 최적 프리셋", usesPlayStation: ps, swapABXY: swap, theme: theme) {
-                        sessionVM.applyiPhone16ProOptimalPreset()
+                    PromptHintItem(kind: .y, title: ConsoleDeviceProfile.current.shortTitle, usesPlayStation: ps, swapABXY: swap, theme: theme) {
+                        sessionVM.applyDeviceOptimalPreset()
                     }
                     Spacer()
                     PromptHintItem(kind: .b, title: "저장 및 닫기", usesPlayStation: ps, swapABXY: swap, theme: theme) {
@@ -217,7 +217,7 @@ private struct SettingsRowView: View {
 
     private var titleText: String {
         switch row {
-        case .optimalPreset: return "iPhone 16 Pro + Backbone Pro 원클릭 프리셋"
+        case .optimalPreset: return ConsoleDeviceProfile.current.rowTitle
         case .resolution: return "스트리밍 해상도"
         case .framerate: return "프레임레이트 (FPS)"
         case .bitrate: return "비디오 비트레이트"
@@ -246,7 +246,7 @@ private struct SettingsRowView: View {
     private var subtitleText: String? {
         let s = sessionVM.settingsState
         switch row {
-        case .optimalPreset: return "Full 해상도 · 120 FPS · HDR10 · 최저 지연 · 온스크린 패드 끔"
+        case .optimalPreset: return ConsoleDeviceProfile.current.rowSubtitle
         case .resolution: return "현재 출력: \(s.width) × \(s.height)"
         case .bitrate: return "좌/우 방향키로 0.5 ~ 150 Mbps 단계 조절"
         case .hdr: return ConsoleStreamHelper.supportsHDR10() ? nil : "현재 기기에서 HDR10을 지원하지 않습니다"

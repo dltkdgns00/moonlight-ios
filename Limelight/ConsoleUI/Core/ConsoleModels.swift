@@ -10,6 +10,76 @@ import Security
 import SwiftUI
 import UIKit
 
+enum ConsoleL10n {
+    static var isKorean: Bool {
+        Locale.preferredLanguages.first?.lowercased().hasPrefix("ko") ?? true
+    }
+
+    static func t(_ ko: String, _ en: String) -> String {
+        isKorean ? ko : en
+    }
+}
+
+struct ConsoleDeviceProfile {
+    let fullWidth: Int
+    let fullHeight: Int
+    let targetFPS: Int
+    let supportsHDR: Bool
+    let preferredCodecLabel: String
+
+    static var current: ConsoleDeviceProfile {
+        let dims = ConsoleSettingsState.dimensions(for: .fullScreen, customWidth: 0, customHeight: 0)
+        let maxFPS = ConsoleStreamHelper.maximumDisplayFPS()
+        let targetFPS = maxFPS >= 120 ? 120 : 60
+        let supportsHDR = ConsoleStreamHelper.supportsHDR10()
+        let codec: String
+        if ConsoleStreamHelper.supportsHardwareAV1() {
+            codec = "AV1"
+        } else if ConsoleStreamHelper.supportsHardwareHEVC() {
+            codec = "HEVC"
+        } else {
+            codec = "H.264"
+        }
+        return ConsoleDeviceProfile(
+            fullWidth: dims.0,
+            fullHeight: dims.1,
+            targetFPS: targetFPS,
+            supportsHDR: supportsHDR,
+            preferredCodecLabel: codec
+        )
+    }
+
+    var shortTitle: String {
+        ConsoleL10n.t("내 기기 최적 프리셋", "Optimal Device Preset")
+    }
+
+    var rowTitle: String {
+        ConsoleL10n.t("내 기기 자동 최적화 원클릭 프리셋", "Auto-Detected Device Optimal Preset")
+    }
+
+    var rowSubtitle: String {
+        var parts = ["Full (\(fullWidth)×\(fullHeight))", "\(targetFPS) FPS", preferredCodecLabel]
+        if supportsHDR {
+            parts.append("HDR10")
+        }
+        parts.append(ConsoleL10n.t("최저 지연", "Low Latency"))
+        parts.append(ConsoleL10n.t("온스크린 패드 끔", "OSC Off"))
+        return parts.joined(separator: " · ")
+    }
+
+    var toastSummary: String {
+        var parts = ["Full", "\(targetFPS)FPS"]
+        if supportsHDR {
+            parts.append("HDR10")
+        }
+        parts.append(preferredCodecLabel)
+        return ConsoleL10n.t(
+            "내 기기 최적 프리셋 적용 (\(parts.joined(separator: " · ")))",
+            "Device Preset Applied (\(parts.joined(separator: " · ")))"
+        )
+    }
+}
+
 enum ConsolePinKeychain {
     private static let service = "kr.sldev.moonlight.hostpin"
 

@@ -282,7 +282,7 @@ extension ConsoleThemeDefinition {
     static let oledStealth = ConsoleThemeDefinition(
         id: "oled-stealth",
         name: "OLED Pitch Black",
-        subtitle: "iPhone 16 Pro OLED 트루 블랙 하이 콘트라스트",
+        subtitle: "OLED 트루 블랙 하이 콘트라스트",
         author: "Built-in",
         brandPrimaryText: "BACKBONE",
         brandSecondaryText: "MOONLIGHT",
