@@ -39,6 +39,16 @@
 + (nullable UIWindow *)activeKeyWindow;
 @end
 
+@interface ConsoleHeadlessRenderView : UIView
+- (CGSize)getVideoAreaSize;
+@end
+
+@implementation ConsoleHeadlessRenderView
+- (CGSize)getVideoAreaSize {
+    return self.bounds.size;
+}
+@end
+
 @interface ConsoleHeadlessUnlockRunner : NSObject <ConnectionCallbacks>
 @property (nonatomic, strong) StreamManager *streamManager;
 @property (nonatomic, strong) NSOperationQueue *streamQueue;
@@ -61,7 +71,7 @@ static ConsoleHeadlessUnlockRunner *sActiveUnlockRunner = nil;
     dispatch_async(dispatch_get_main_queue(), ^{
         UIWindow *targetWindow = [ConsoleStreamHelper activeKeyWindow];
 
-        self.hiddenRenderView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 1280, 720)];
+        self.hiddenRenderView = [[ConsoleHeadlessRenderView alloc] initWithFrame:CGRectMake(0, 0, 1280, 720)];
         self.hiddenRenderView.alpha = 0.0;
         self.hiddenRenderView.userInteractionEnabled = NO;
         if (targetWindow != nil) {
