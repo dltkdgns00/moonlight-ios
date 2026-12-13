@@ -446,12 +446,15 @@ final class ConsoleInputRouter {
             sessionVM.refreshSelectedHost(showToastOnComplete: true)
         case .toggleSettings:
             sessionVM.overlayMode = .settings
-        case .move(.up):
-            if sessionVM.isGridView, sessionVM.moveGridRow(delta: -1) {
-                return
-            }
+        case .toggleViewMode:
+            sessionVM.toggleLibraryLayout()
+        case .powerMenu:
             if sessionVM.selectedHost?.state == .online {
                 sessionVM.requestShutdownConfirmation()
+            }
+        case .move(.up):
+            if sessionVM.isGridView {
+                _ = sessionVM.moveGridRow(delta: -1)
             }
         case .move(.down):
             if sessionVM.isGridView {

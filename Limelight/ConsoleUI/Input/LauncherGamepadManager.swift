@@ -167,6 +167,8 @@ enum GamepadCommand {
     case nextTab          // R1 / RB
     case jumpBackward     // L2 / LT
     case jumpForward      // R2 / RT
+    case toggleViewMode   // L3 (Left Stick Click)
+    case powerMenu        // R3 (Right Stick Click)
     case toggleSettings   // Menu (Options / ≡)
     case openHostSwitcher // Select / Options
 }
@@ -197,6 +199,8 @@ final class LauncherGamepadManager: ObservableObject {
     private var prevR1 = false
     private var prevL2 = false
     private var prevR2 = false
+    private var prevL3 = false
+    private var prevR3 = false
     private var prevMenu = false
     private var prevOptions = false
 
@@ -355,6 +359,8 @@ final class LauncherGamepadManager: ObservableObject {
             if pad.buttonA.isPressed || pad.buttonB.isPressed ||
                 pad.buttonX.isPressed || pad.buttonY.isPressed ||
                 pad.leftShoulder.isPressed || pad.rightShoulder.isPressed ||
+                (pad.leftThumbstickButton?.isPressed ?? false) ||
+                (pad.rightThumbstickButton?.isPressed ?? false) ||
                 pad.buttonMenu.isPressed || (pad.buttonOptions?.isPressed ?? false) ||
                 pad.dpad.up.isPressed || pad.dpad.down.isPressed ||
                 pad.dpad.left.isPressed || pad.dpad.right.isPressed ||
@@ -398,6 +404,8 @@ final class LauncherGamepadManager: ObservableObject {
         let nowR1 = pad.rightShoulder.isPressed
         let nowL2 = pad.leftTrigger.value > (prevL2 ? 0.25 : 0.65)
         let nowR2 = pad.rightTrigger.value > (prevR2 ? 0.25 : 0.65)
+        let nowL3 = pad.leftThumbstickButton?.isPressed ?? false
+        let nowR3 = pad.rightThumbstickButton?.isPressed ?? false
         let nowMenu = pad.buttonMenu.isPressed
         let nowOptions = pad.buttonOptions?.isPressed ?? false
 
@@ -409,6 +417,8 @@ final class LauncherGamepadManager: ObservableObject {
         if nowR1 && !prevR1 { emitCommand(.nextTab, hapticStyle: .selection) }
         if nowL2 && !prevL2 { emitCommand(.jumpBackward, hapticStyle: .selection) }
         if nowR2 && !prevR2 { emitCommand(.jumpForward, hapticStyle: .selection) }
+        if nowL3 && !prevL3 { emitCommand(.toggleViewMode, hapticStyle: .impact) }
+        if nowR3 && !prevR3 { emitCommand(.powerMenu, hapticStyle: .impact) }
         if nowMenu && !prevMenu { emitCommand(.toggleSettings, hapticStyle: .impact) }
         if nowOptions && !prevOptions { emitCommand(.openHostSwitcher, hapticStyle: .impact) }
 
@@ -420,6 +430,8 @@ final class LauncherGamepadManager: ObservableObject {
         prevR1 = nowR1
         prevL2 = nowL2
         prevR2 = nowR2
+        prevL3 = nowL3
+        prevR3 = nowR3
         prevMenu = nowMenu
         prevOptions = nowOptions
 
@@ -491,6 +503,8 @@ final class LauncherGamepadManager: ObservableObject {
         prevR1 = false
         prevL2 = false
         prevR2 = false
+        prevL3 = false
+        prevR3 = false
         prevMenu = false
         prevOptions = false
         activeDirection = nil
@@ -510,7 +524,7 @@ final class LauncherGamepadManager: ObservableObject {
             ConsoleSoundEngine.shared.play(.confirm)
         case .cancelOrBack:
             ConsoleSoundEngine.shared.play(.cancel)
-        case .secondaryAction, .tertiaryAction, .toggleSettings, .openHostSwitcher:
+        case .secondaryAction, .tertiaryAction, .toggleViewMode, .powerMenu, .toggleSettings, .openHostSwitcher:
             ConsoleSoundEngine.shared.play(.action)
         }
 

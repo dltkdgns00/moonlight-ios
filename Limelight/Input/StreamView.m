@@ -25,6 +25,7 @@ static NSString *const kKeyboardSentinel = @"\u200B";
     KeyboardInputField* keyInputField;
     BOOL isInputingText;
     BOOL _isUpdatingSentinelText;
+    NSString *_lastSentKeyboardText;
     dispatch_queue_t _keyboardEventQueue;
     NSMutableSet* keysDown;
     
@@ -64,6 +65,7 @@ static NSString *const kKeyboardSentinel = @"\u200B";
     self.clipsToBounds = (videoScalingMode == VIDEO_SCALING_FILL);
 
     keysDown = [[NSMutableSet alloc] init];
+    _lastSentKeyboardText = @"";
     _keyboardEventQueue = dispatch_queue_create("com.moonlight.streamview.keyboard", DISPATCH_QUEUE_SERIAL);
     keyInputField = [[KeyboardInputField alloc] initWithFrame:CGRectZero];
     keyInputField.delegate = self;
@@ -480,10 +482,26 @@ static NSString *const kKeyboardSentinel = @"\u200B";
 
 - (void)resetKeyboardSentinel {
     _isUpdatingSentinelText = YES;
+    _lastSentKeyboardText = @"";
     keyInputField.text = kKeyboardSentinel;
     UITextRange *textRange = [keyInputField textRangeFromPosition:keyInputField.endOfDocument toPosition:keyInputField.endOfDocument];
     [keyInputField setSelectedTextRange:textRange];
     _isUpdatingSentinelText = NO;
+}
+
+- (NSArray<NSString *> *)composedClustersForString:(NSString *)str {
+    if (str.length == 0) {
+        return @[];
+    }
+    NSMutableArray<NSString *> *clusters = [NSMutableArray array];
+    [str enumerateSubstringsInRange:NSMakeRange(0, str.length)
+                            options:NSStringEnumerationByComposedCharacterSequences
+                         usingBlock:^(NSString * _Nullable substring, NSRange substringRange, NSRange enclosingRange, BOOL * _Nonnull stop) {
+        if (substring != nil) {
+            [clusters addObject:substring];
+        }
+    }];
+    return clusters;
 }
 
 - (UIBarButtonItem *)createToolbarItemWithTitle:(nullable NSString *)title
@@ -847,34 +865,48 @@ static NSString *const kKeyboardSentinel = @"\u200B";
     if (textField.markedTextRange != nil) {
         [textField unmarkText];
     }
-    NSString *pending = [textField.text stringByReplacingOccurrencesOfString:kKeyboardSentinel withString:@""];
-    if (pending.length > 0) {
-        [self sendTextInput:pending pressReturn:YES];
-    } else {
-        dispatch_async(_keyboardEventQueue, ^{
-            LiSendKeyboardEvent(0x0d, KEY_ACTION_DOWN, 0);
-            usleep(18 * 1000);
-            LiSendKeyboardEvent(0x0d, KEY_ACTION_UP, 0);
-        });
+    NSString *current = [textField.text stringByReplacingOccurrencesOfString:kKeyboardSentinel withString:@""] ?: @"";
+    NSArray<NSString *> *prevClusters = [self composedClustersForString:_lastSentKeyboardText];
+    NSArray<NSString *> *currClusters = [self composedClustersForString:current];
+
+    NSUInteger minCount = MIN(prevClusters.count, currClusters.count);
+    NSUInteger commonPrefix = 0;
+    while (commonPrefix < minCount && [prevClusters[commonPrefix] isEqualToString:currClusters[commonPrefix]]) {
+        commonPrefix++;
     }
+
+    NSUInteger deleteCount = prevClusters.count - commonPrefix;
+    NSString *insertText = commonPrefix < currClusters.count
+        ? [[currClusters subarrayWithRange:NSMakeRange(commonPrefix, currClusters.count - commonPrefix)] componentsJoinedByString:@""]
+        : @"";
+
+    [self sendBackspaceCount:deleteCount andText:insertText pressReturn:YES];
     [self resetKeyboardSentinel];
     return NO;
 }
 
 - (void)textFieldDidEndEditing:(UITextField *)textField {
     isInputingText = NO;
+    _lastSentKeyboardText = @"";
     for (NSNumber* keyCode in keysDown) {
         LiSendKeyboardEvent([keyCode shortValue], KEY_ACTION_UP, 0);
     }
     [keysDown removeAllObjects];
 }
 
-- (void)sendTextInput:(NSString *)text pressReturn:(BOOL)pressReturn {
-    if (text.length == 0 && !pressReturn) {
+- (void)sendBackspaceCount:(NSUInteger)deleteCount andText:(NSString *)text pressReturn:(BOOL)pressReturn {
+    if (deleteCount == 0 && text.length == 0 && !pressReturn) {
         return;
     }
-    NSString *copyText = [text copy];
+    NSString *copyText = [text copy] ?: @"";
     dispatch_async(_keyboardEventQueue, ^{
+        for (NSUInteger d = 0; d < deleteCount; d++) {
+            LiSendKeyboardEvent(0x08, KEY_ACTION_DOWN, 0);
+            usleep(14 * 1000);
+            LiSendKeyboardEvent(0x08, KEY_ACTION_UP, 0);
+            usleep(10 * 1000);
+        }
+
         for (NSUInteger i = 0; i < copyText.length; i++) {
             unichar ch = [copyText characterAtIndex:i];
             if (ch == 0x200B) {
@@ -912,30 +944,53 @@ static NSString *const kKeyboardSentinel = @"\u200B";
     });
 }
 
+- (void)sendTextInput:(NSString *)text pressReturn:(BOOL)pressReturn {
+    [self sendBackspaceCount:0 andText:text pressReturn:pressReturn];
+}
+
 - (void)onKeyboardPressed:(UITextField *)textField {
     if (_isUpdatingSentinelText) {
         return;
     }
-    // Preserve active Hangul/IME composition until committed
+    // Preserve active IME composition for marked-text languages (JP/ZH) until committed
     if (textField.markedTextRange != nil) {
         return;
     }
 
-    NSString* inputText = textField.text ?: @"";
-    if ([inputText isEqualToString:@""]) {
-        dispatch_async(_keyboardEventQueue, ^{
-            LiSendKeyboardEvent(0x08, KEY_ACTION_DOWN, 0);
-            usleep(18 * 1000);
-            LiSendKeyboardEvent(0x08, KEY_ACTION_UP, 0);
-        });
-    } else {
-        NSString *cleanText = [inputText stringByReplacingOccurrencesOfString:kKeyboardSentinel withString:@""];
-        if (cleanText.length > 0) {
-            [self sendTextInput:cleanText pressReturn:NO];
-        }
+    NSString *raw = textField.text ?: @"";
+    if (raw.length == 0) {
+        NSUInteger prevCount = [self composedClustersForString:_lastSentKeyboardText].count;
+        [self sendBackspaceCount:MAX(1, prevCount) andText:@"" pressReturn:NO];
+        [self resetKeyboardSentinel];
+        return;
     }
 
-    [self resetKeyboardSentinel];
+    NSString *current = [raw stringByReplacingOccurrencesOfString:kKeyboardSentinel withString:@""];
+    NSArray<NSString *> *prevClusters = [self composedClustersForString:_lastSentKeyboardText];
+    NSArray<NSString *> *currClusters = [self composedClustersForString:current];
+
+    NSUInteger minCount = MIN(prevClusters.count, currClusters.count);
+    NSUInteger commonPrefix = 0;
+    while (commonPrefix < minCount && [prevClusters[commonPrefix] isEqualToString:currClusters[commonPrefix]]) {
+        commonPrefix++;
+    }
+
+    NSUInteger deleteCount = prevClusters.count - commonPrefix;
+    NSString *insertText = commonPrefix < currClusters.count
+        ? [[currClusters subarrayWithRange:NSMakeRange(commonPrefix, currClusters.count - commonPrefix)] componentsJoinedByString:@""]
+        : @"";
+
+    _lastSentKeyboardText = [current copy];
+    if (deleteCount > 0 || insertText.length > 0) {
+        [self sendBackspaceCount:deleteCount andText:insertText pressReturn:NO];
+    }
+
+    if (current.length > 0) {
+        unichar lastChar = [current characterAtIndex:current.length - 1];
+        if (lastChar == ' ' || lastChar == '\t' || lastChar == '\n') {
+            [self resetKeyboardSentinel];
+        }
+    }
 }
 
 - (void)specialCharPressed:(UIKeyCommand *)cmd {

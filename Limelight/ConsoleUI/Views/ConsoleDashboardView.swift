@@ -1101,9 +1101,19 @@ struct ConsoleBottomPromptBarView: View {
 
             Spacer()
 
+            PromptHintItem(
+                kind: .l3,
+                title: sessionVM.isGridView ? "캐러셀" : "그리드",
+                usesPlayStation: ps,
+                swapABXY: swap,
+                theme: theme
+            ) {
+                sessionVM.toggleLibraryLayout()
+            }
+
             if sessionVM.selectedHost?.state == .online {
                 PromptHintItem(
-                    kind: .dpadUp,
+                    kind: .r3,
                     title: "PC 종료",
                     usesPlayStation: ps,
                     swapABXY: swap,

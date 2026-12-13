@@ -33,6 +33,110 @@ struct QuickMenuItem: Identifiable, Equatable {
     let isDestructive: Bool
 }
 
+struct StreamStatsSnapshot: Equatable {
+    let resolution: String
+    let fpsText: String
+    let codecBadge: String
+    let rttMs: Int?
+    let varianceMs: Int?
+    let dropText: String?
+    let hostAvgText: String?
+    let rawFallback: String
+
+    static func parse(from rawText: String) -> StreamStatsSnapshot {
+        let lines = rawText
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+
+        var resolution = ""
+        var fpsText = ""
+        var codecBadge = ""
+        var rttMs: Int? = nil
+        var varianceMs: Int? = nil
+        var dropText: String? = nil
+        var hostAvgText: String? = nil
+
+        for line in lines {
+            if line.hasPrefix("Video stream:") {
+                if let match = firstMatch(#"(\d+x\d+)\s+([0-9.]+)\s+FPS\s+\(Codec:\s*([^)]+)\)"#, in: line) {
+                    resolution = match[1].replacingOccurrences(of: "x", with: "×")
+                    if let fpsVal = Double(match[2]) {
+                        fpsText = "\(Int(round(fpsVal))) FPS"
+                    } else {
+                        fpsText = "\(match[2]) FPS"
+                    }
+                    codecBadge = shortenCodec(match[3])
+                }
+            } else if line.contains("Frames dropped") {
+                if let match = firstMatch(#"([0-9.]+)%"#, in: line) {
+                    if let pct = Double(match[1]) {
+                        dropText = String(format: "%.1f%%", pct)
+                    } else {
+                        dropText = "\(match[1])%"
+                    }
+                }
+            } else if line.contains("Average network latency:") {
+                if let match = firstMatch(#"(\d+)\s*ms"#, in: line), let rtt = Int(match[1]) {
+                    rttMs = rtt
+                }
+                if let varMatch = firstMatch(#"variance:\s*(\d+)\s*ms"#, in: line), let variance = Int(varMatch[1]) {
+                    varianceMs = variance
+                }
+            } else if line.contains("Host processing latency") {
+                if let match = firstMatch(#"([0-9.]+)/([0-9.]+)/([0-9.]+)\s*ms"#, in: line) {
+                    hostAvgText = "\(match[3])ms"
+                }
+            }
+        }
+
+        return StreamStatsSnapshot(
+            resolution: resolution,
+            fpsText: fpsText,
+            codecBadge: codecBadge,
+            rttMs: rttMs,
+            varianceMs: varianceMs,
+            dropText: dropText,
+            hostAvgText: hostAvgText,
+            rawFallback: rawText
+        )
+    }
+
+    private static func firstMatch(_ pattern: String, in text: String) -> [String]? {
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
+        let nsRange = NSRange(text.startIndex..<text.endIndex, in: text)
+        guard let match = regex.firstMatch(in: text, range: nsRange) else { return nil }
+        var groups: [String] = []
+        for idx in 0..<match.numberOfRanges {
+            let r = match.range(at: idx)
+            if r.location != NSNotFound, let swiftRange = Range(r, in: text) {
+                groups.append(String(text[swiftRange]))
+            } else {
+                groups.append("")
+            }
+        }
+        return groups
+    }
+
+    private static func shortenCodec(_ raw: String) -> String {
+        let lower = raw.lowercased()
+        let isHDR = lower.contains("hdr")
+        let is10Bit = lower.contains("main 10") || lower.contains("10-bit")
+        if lower.contains("av1") {
+            if isHDR { return "AV1 HDR" }
+            return is10Bit ? "AV1 10b" : "AV1"
+        }
+        if lower.contains("hevc") || lower.contains("h265") || lower.contains("h.265") {
+            if isHDR { return "HEVC HDR" }
+            return is10Bit ? "HEVC 10b" : "HEVC"
+        }
+        if lower.contains("264") || lower.contains("avc") {
+            return "H.264"
+        }
+        return raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
 final class StreamQuickMenuState: ObservableObject {
     @Published var appName: String
     @Published var isHoldingHome: Bool = false
@@ -40,6 +144,8 @@ final class StreamQuickMenuState: ObservableObject {
     @Published var isMenuOpen: Bool = false
     @Published var selectedIndex: Int = 0
     @Published var statsEnabled: Bool
+    @Published var statsSnapshot: StreamStatsSnapshot? = nil
+    @Published var connectionWarning: String? = nil
     @Published var keyboardVisible: Bool = false
     @Published var oscLevelRaw: Int
     @Published var swapABXY: Bool
@@ -255,6 +361,119 @@ struct StreamHomeHoldGaugeView: View {
     }
 }
 
+// MARK: - Top-Left Sleek Stats & Connection HUD
+
+struct StreamStatsHUDView: View {
+    let stats: StreamStatsSnapshot?
+    let warning: String?
+
+    private var rttDotColor: Color {
+        guard let rtt = stats?.rttMs else { return Color.gray }
+        if rtt <= 15 { return Color(red: 0.22, green: 0.86, blue: 0.45) }
+        if rtt <= 35 { return Color(red: 1.0, green: 0.72, blue: 0.18) }
+        return Color(red: 1.0, green: 0.34, blue: 0.34)
+    }
+
+    var body: some View {
+        if let stats {
+            if stats.resolution.isEmpty && stats.fpsText.isEmpty {
+                Text(stats.rawFallback)
+                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    .foregroundColor(.white.opacity(0.92))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Color.black.opacity(0.68), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8)
+                    )
+            } else {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 7) {
+                        HStack(spacing: 4) {
+                            Circle()
+                                .fill(rttDotColor)
+                                .frame(width: 6.5, height: 6.5)
+                            Text(stats.rttMs.map { "\($0)ms" } ?? "--")
+                                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                .foregroundColor(.white)
+                        }
+
+                        if !stats.fpsText.isEmpty {
+                            Text("·")
+                                .foregroundColor(.white.opacity(0.35))
+                            Text(stats.fpsText)
+                                .font(.system(size: 11, weight: .heavy, design: .monospaced))
+                                .foregroundColor(.white)
+                        }
+
+                        if !stats.resolution.isEmpty {
+                            Text("·")
+                                .foregroundColor(.white.opacity(0.35))
+                            Text(stats.resolution)
+                                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                .foregroundColor(.white.opacity(0.84))
+                        }
+
+                        if !stats.codecBadge.isEmpty {
+                            Text(stats.codecBadge)
+                                .font(.system(size: 9.5, weight: .bold))
+                                .foregroundColor(Color(red: 1.0, green: 0.48, blue: 0.25))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1.5)
+                                .background(Color(red: 1.0, green: 0.353, blue: 0.122).opacity(0.18), in: Capsule())
+                        }
+                    }
+
+                    let secondaryParts = buildSecondaryParts(stats)
+                    if !secondaryParts.isEmpty {
+                        Text(secondaryParts.joined(separator: " · "))
+                            .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                            .foregroundColor(.white.opacity(0.64))
+                    }
+                }
+                .padding(.horizontal, 10.5)
+                .padding(.vertical, 6.5)
+                .background(Color.black.opacity(0.68), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8)
+                )
+            }
+        } else if let warning, !warning.isEmpty {
+            HStack(spacing: 6) {
+                Image(systemName: "wifi.exclamationmark")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundColor(Color(red: 1.0, green: 0.72, blue: 0.18))
+                Text(warning.replacingOccurrences(of: "\n", with: " · "))
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.94))
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Color.black.opacity(0.72), in: Capsule())
+            .overlay(
+                Capsule()
+                    .strokeBorder(Color(red: 1.0, green: 0.72, blue: 0.18).opacity(0.5), lineWidth: 0.8)
+            )
+        }
+    }
+
+    private func buildSecondaryParts(_ stats: StreamStatsSnapshot) -> [String] {
+        var parts: [String] = []
+        if let host = stats.hostAvgText {
+            parts.append("Host \(host)")
+        }
+        if let jitter = stats.varianceMs {
+            parts.append("Jitter \(jitter)ms")
+        }
+        if let drop = stats.dropText {
+            parts.append("Drop \(drop)")
+        }
+        return parts
+    }
+}
+
 // MARK: - Right-Edge Console Quick Menu Sidebar
 
 struct StreamQuickMenuOverlayView: View {
@@ -270,6 +489,18 @@ struct StreamQuickMenuOverlayView: View {
         let swap = state.swapABXY
 
         ZStack {
+            if state.statsSnapshot != nil || state.connectionWarning != nil {
+                StreamStatsHUDView(
+                    stats: state.statsSnapshot,
+                    warning: state.connectionWarning
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .padding(.top, 12)
+                .padding(.leading, 14)
+                .allowsHitTesting(false)
+                .transition(.opacity)
+            }
+
             if state.isHoldingHome && !state.isMenuOpen {
                 StreamHomeHoldGaugeView(state: state)
             }
@@ -679,6 +910,20 @@ private final class PassThroughHostingView: UIView {
 
     @objc func syncKeyboardVisible(_ visible: Bool) {
         state.keyboardVisible = visible
+    }
+
+    @objc func updateOverlayText(_ text: String?, isStats: Bool) {
+        guard let text, !text.isEmpty else {
+            state.statsSnapshot = nil
+            state.connectionWarning = nil
+            return
+        }
+        if isStats {
+            state.statsSnapshot = StreamStatsSnapshot.parse(from: text)
+            state.connectionWarning = nil
+        } else {
+            state.connectionWarning = text
+        }
     }
 
     @objc func handleGamepadCommand(_ code: Int) {

@@ -458,11 +458,15 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
 }
 
 - (void)updateOverlayText:(NSString*)text {
+#if !TARGET_OS_TV
+    if (_overlayView != nil) {
+        [_overlayView setHidden:YES];
+    }
+    [_quickMenuCoordinator updateOverlayText:text isStats:(_statsUpdateTimer != nil)];
+    return;
+#else
     if (_overlayView == nil) {
         _overlayView = [[UITextView alloc] init];
-#if !TARGET_OS_TV
-        [_overlayView setEditable:NO];
-#endif
         [_overlayView setUserInteractionEnabled:NO];
         [_overlayView setSelectable:NO];
         [_overlayView setScrollEnabled:NO];
@@ -474,11 +478,7 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
         
         [_overlayView setTextColor:[UIColor lightGrayColor]];
         [_overlayView setBackgroundColor:[UIColor blackColor]];
-#if TARGET_OS_TV
         [_overlayView setFont:[UIFont systemFontOfSize:24]];
-#else
-        [_overlayView setFont:[UIFont systemFontOfSize:12]];
-#endif
         [_overlayView setAlpha:0.5];
         [self.view addSubview:_overlayView];
     }
@@ -499,6 +499,7 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
     else {
         [_overlayView setHidden:YES];
     }
+#endif
 }
 
 - (void) returnToMainFrame {

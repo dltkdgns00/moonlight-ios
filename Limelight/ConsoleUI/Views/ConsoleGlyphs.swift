@@ -179,7 +179,7 @@ struct ControllerBatteryView: View {
 
 struct ControllerButtonGlyph: View {
     enum ButtonKind {
-        case a, b, x, y, l1, r1, menu, dpadUp
+        case a, b, x, y, l1, r1, l3, r3, menu, dpadUp
     }
 
     let kind: ButtonKind
@@ -204,6 +204,7 @@ struct ControllerButtonGlyph: View {
         case .l1: return "l1.rectangle.roundedbottom.fill"
         case .r1: return "r1.rectangle.roundedbottom.fill"
         case .menu: return "line.3.horizontal.circle.fill"
+        case .l3, .r3: return ""
         case .dpadUp: return "dpad.up.filled"
         }
     }
@@ -221,19 +222,29 @@ struct ControllerButtonGlyph: View {
     }
 
     var body: some View {
-        ZStack {
-            Image(systemName: symbolName)
-                .symbolRenderingMode(.palette)
-                .foregroundStyle(Color.white, badgeFill)
-                .font(.system(size: isWide ? 16 : 18, weight: .semibold))
+        if kind == .l3 || kind == .r3 {
+            Text(kind == .l3 ? "L3" : "R3")
+                .font(.system(size: 9.5, weight: .black))
+                .foregroundColor(.white)
+                .padding(.horizontal, 5.5)
+                .frame(height: 17)
+                .background(Color.white.opacity(0.18), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.30), lineWidth: 0.8))
+        } else {
+            ZStack {
+                Image(systemName: symbolName)
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(Color.white, badgeFill)
+                    .font(.system(size: isWide ? 16 : 18, weight: .semibold))
 
-            if !isWide && kind != .dpadUp {
-                Image(systemName: "circle")
-                    .font(.system(size: 18, weight: .light))
-                    .foregroundStyle(Color.white.opacity(kind == .a ? 0.22 : 0.30))
+                if !isWide && kind != .dpadUp {
+                    Image(systemName: "circle")
+                        .font(.system(size: 18, weight: .light))
+                        .foregroundStyle(Color.white.opacity(kind == .a ? 0.22 : 0.30))
+                }
             }
+            .frame(width: isWide ? 24 : 19, height: 19, alignment: .center)
         }
-        .frame(width: isWide ? 24 : 19, height: 19, alignment: .center)
     }
 }
 
