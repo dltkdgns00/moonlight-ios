@@ -7,7 +7,148 @@
 
 import Foundation
 import GameController
+import SwiftUI
 import UIKit
+
+enum ControllerBrand: String, Equatable {
+    case backbone
+    case xbox
+    case playstation
+    case eightBitDo
+    case nintendo
+    case generic
+
+    static func detect(from controller: GCController) -> ControllerBrand {
+        if let gamepad = controller.extendedGamepad {
+            if (gamepad is GCDualSenseGamepad) || (gamepad is GCDualShockGamepad) {
+                return .playstation
+            }
+            if gamepad is GCXboxGamepad {
+                return .xbox
+            }
+        }
+        let vendor = (controller.vendorName ?? "").lowercased()
+        let category = controller.productCategory.lowercased()
+        let combined = "\(vendor) \(category)"
+
+        if combined.contains("backbone") {
+            return .backbone
+        }
+        if combined.contains("8bitdo") {
+            return .eightBitDo
+        }
+        if combined.contains("dualsense") || combined.contains("dualshock") || combined.contains("playstation") || combined.contains("sony") {
+            return .playstation
+        }
+        if combined.contains("xbox") || combined.contains("microsoft") {
+            return .xbox
+        }
+        if combined.contains("nintendo") || combined.contains("joy-con") || combined.contains("pro controller") || combined.contains("switch") {
+            return .nintendo
+        }
+        return .generic
+    }
+
+    var shortName: String {
+        switch self {
+        case .backbone: return "Backbone"
+        case .xbox: return "Xbox"
+        case .playstation: return "PlayStation"
+        case .eightBitDo: return "8BitDo"
+        case .nintendo: return "Nintendo"
+        case .generic: return "Controller"
+        }
+    }
+
+    var brandAccentColor: Color {
+        switch self {
+        case .backbone: return Color(red: 1.0, green: 0.353, blue: 0.122)      // #FF5A1F
+        case .xbox: return Color(red: 0.063, green: 0.65, blue: 0.19)        // Xbox Green
+        case .playstation: return Color(red: 0.15, green: 0.56, blue: 0.98)  // PlayStation Blue
+        case .eightBitDo: return Color(red: 0.89, green: 0.24, blue: 0.22)   // 8BitDo Red
+        case .nintendo: return Color(red: 0.92, green: 0.12, blue: 0.16)     // Nintendo Red
+        case .generic: return Color.white
+        }
+    }
+}
+
+enum ControllerConnectionType: Equatable {
+    case wiredDirect
+    case bluetooth
+
+    static func detect(from controller: GCController) -> ControllerConnectionType {
+        controller.isAttachedToDevice ? .wiredDirect : .bluetooth
+    }
+
+    var label: String {
+        switch self {
+        case .wiredDirect: return "직결"
+        case .bluetooth: return "Bluetooth"
+        }
+    }
+}
+
+struct ControllerHardwareSnapshot: Equatable {
+    let isConnected: Bool
+    let brand: ControllerBrand
+    let displayName: String
+    let connectionType: ControllerConnectionType
+    let batteryLevel: Float?
+    let batteryState: GCDeviceBattery.State
+    let usesPlayStationGlyphs: Bool
+
+    static let disconnected = ControllerHardwareSnapshot(
+        isConnected: false,
+        brand: .generic,
+        displayName: "컨트롤러 대기 중",
+        connectionType: .bluetooth,
+        batteryLevel: nil,
+        batteryState: .unknown,
+        usesPlayStationGlyphs: false
+    )
+
+    static func capture(from controller: GCController?) -> ControllerHardwareSnapshot {
+        guard let controller else { return .disconnected }
+        let brand = ControllerBrand.detect(from: controller)
+        let vendor = controller.vendorName ?? ""
+        let category = controller.productCategory
+        let combined = "\(vendor) \(category)".lowercased()
+
+        let displayName: String
+        if brand == .backbone {
+            displayName = combined.contains("pro") ? "Backbone Pro" : (vendor.isEmpty ? "Backbone" : vendor)
+        } else {
+            displayName = vendor.isEmpty ? brand.shortName : vendor
+        }
+
+        let psGlyphs: Bool
+        if let pad = controller.extendedGamepad {
+            psGlyphs = (pad is GCDualSenseGamepad) || (pad is GCDualShockGamepad)
+        } else {
+            psGlyphs = (brand == .playstation)
+        }
+
+        let level: Float?
+        let bState: GCDeviceBattery.State
+        if let battery = controller.battery, battery.batteryState != .unknown {
+            level = battery.batteryLevel
+            bState = battery.batteryState
+        } else {
+            level = nil
+            bState = .unknown
+        }
+
+        return ControllerHardwareSnapshot(
+            isConnected: true,
+            brand: brand,
+            displayName: displayName,
+            connectionType: ControllerConnectionType.detect(from: controller),
+            batteryLevel: level,
+            batteryState: bState,
+            usesPlayStationGlyphs: psGlyphs
+        )
+    }
+}
 
 enum GamepadDirection: Equatable {
     case left, right, up, down
@@ -28,8 +169,11 @@ enum GamepadCommand {
 final class LauncherGamepadManager: ObservableObject {
     @Published private(set) var hasConnectedGamepad: Bool = false
     @Published private(set) var isBackboneController: Bool = false
+    @Published private(set) var controllerBrand: ControllerBrand = .generic
     @Published private(set) var controllerDisplayName: String = "컨트롤러 대기 중"
+    @Published private(set) var connectionType: ControllerConnectionType = .bluetooth
     @Published private(set) var batteryFraction: Float? = nil
+    @Published private(set) var batteryState: GCDeviceBattery.State = .unknown
     @Published private(set) var usesPlayStationGlyphs: Bool = false
 
     var onCommand: ((GamepadCommand) -> Void)?
@@ -60,6 +204,7 @@ final class LauncherGamepadManager: ObservableObject {
 
     private var connectObserver: NSObjectProtocol?
     private var disconnectObserver: NSObjectProtocol?
+    private var batteryPollTimer: Timer?
 
     private let stickEngageThreshold: Float = 0.48
     private let stickReleaseThreshold: Float = 0.30
@@ -92,6 +237,7 @@ final class LauncherGamepadManager: ObservableObject {
 
     deinit {
         stopRepeatTimer()
+        batteryPollTimer?.invalidate()
         if let connectObserver { NotificationCenter.default.removeObserver(connectObserver) }
         if let disconnectObserver { NotificationCenter.default.removeObserver(disconnectObserver) }
         detachAllControllerHandlers()
@@ -102,6 +248,8 @@ final class LauncherGamepadManager: ObservableObject {
     func suspendForStreaming() {
         isSuspended = true
         stopRepeatTimer()
+        batteryPollTimer?.invalidate()
+        batteryPollTimer = nil
         resetEdgeStates()
         detachAllControllerHandlers()
         ConsoleSoundEngine.shared.stopAll()
@@ -124,49 +272,43 @@ final class LauncherGamepadManager: ObservableObject {
 
     func refreshControllerPresenceAndAttach() {
         let supported = GCController.controllers().filter { $0.extendedGamepad != nil }
-        hasConnectedGamepad = !supported.isEmpty
+        let snapshot = ControllerHardwareSnapshot.capture(from: supported.first)
 
-        if let primary = supported.first {
-            let vendor = primary.vendorName ?? ""
-            let category = primary.productCategory
-            let combined = "\(vendor) \(category)".lowercased()
-            let backboneDetected = combined.contains("backbone")
-            isBackboneController = backboneDetected
-
-            if backboneDetected {
-                if combined.contains("pro") {
-                    controllerDisplayName = "Backbone Pro"
-                } else {
-                    controllerDisplayName = vendor.isEmpty ? "Backbone" : vendor
-                }
-            } else {
-                controllerDisplayName = vendor.isEmpty ? "게임패드 연결됨" : vendor
-            }
-
-            if let gamepad = primary.extendedGamepad {
-                usesPlayStationGlyphs = (gamepad is GCDualSenseGamepad) || (gamepad is GCDualShockGamepad)
-            } else {
-                usesPlayStationGlyphs = false
-            }
-
-            if let battery = primary.battery, battery.batteryState != .unknown {
-                batteryFraction = battery.batteryLevel
-            } else {
-                batteryFraction = nil
-            }
-        } else {
-            isBackboneController = false
-            controllerDisplayName = "컨트롤러 대기 중"
-            batteryFraction = nil
-            usesPlayStationGlyphs = false
-        }
+        hasConnectedGamepad = snapshot.isConnected
+        controllerBrand = snapshot.brand
+        isBackboneController = (snapshot.brand == .backbone)
+        controllerDisplayName = snapshot.displayName
+        connectionType = snapshot.connectionType
+        batteryFraction = snapshot.batteryLevel
+        batteryState = snapshot.batteryState
+        usesPlayStationGlyphs = snapshot.usesPlayStationGlyphs
 
         if !isSuspended {
             for controller in supported {
                 attachHandlers(to: controller)
             }
+            startBatteryPollingIfNeeded(connected: snapshot.isConnected)
         }
         onPresenceChanged?()
+    }
+
+    private func startBatteryPollingIfNeeded(connected: Bool) {
+        batteryPollTimer?.invalidate()
+        batteryPollTimer = nil
+        guard connected, !isSuspended else { return }
+
+        batteryPollTimer = Timer.scheduledTimer(withTimeInterval: 15.0, repeats: true) { [weak self] _ in
+            guard let self, !self.isSuspended else { return }
+            self.refreshControllerBatteryAndConnection()
+        }
+    }
+
+    private func refreshControllerBatteryAndConnection() {
+        guard let primary = GCController.controllers().first(where: { $0.extendedGamepad != nil }) else { return }
+        let snapshot = ControllerHardwareSnapshot.capture(from: primary)
+        connectionType = snapshot.connectionType
+        batteryFraction = snapshot.batteryLevel
+        batteryState = snapshot.batteryState
     }
 
     private func detachAllControllerHandlers() {
@@ -227,9 +369,16 @@ final class LauncherGamepadManager: ObservableObject {
             return
         }
 
-        // Update battery info lazily if available
-        if let battery = pad.controller?.battery, battery.batteryState != .unknown {
-            batteryFraction = battery.batteryLevel
+        // Update battery/connection info lazily if available
+        if let primary = pad.controller {
+            connectionType = ControllerConnectionType.detect(from: primary)
+            if let battery = primary.battery, battery.batteryState != .unknown {
+                batteryFraction = battery.batteryLevel
+                batteryState = battery.batteryState
+            } else {
+                batteryFraction = nil
+                batteryState = .unknown
+            }
         }
 
         // Edge-triggered face & shoulder buttons

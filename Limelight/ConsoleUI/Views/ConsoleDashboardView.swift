@@ -393,27 +393,48 @@ struct ConsoleTopHUDView: View {
 
                 Spacer(minLength: 8)
 
-                // Right: Backbone Pro Badge + Stream Spec & Settings
+                // Right: Controller Brand + Wired/Bluetooth + Battery Badge + Stream Spec & Settings
                 HStack(spacing: 8) {
-                    HStack(spacing: 5) {
-                        Image(systemName: "gamecontroller.fill")
-                            .font(.system(size: 11.5, weight: .bold))
-                            .foregroundColor(
-                                gamepadManager.isBackboneController
-                                ? theme.brandAccentColor
-                                : (gamepadManager.hasConnectedGamepad ? theme.onlineColor : theme.textMutedColor)
+                    HStack(spacing: 6) {
+                        if gamepadManager.hasConnectedGamepad {
+                            ControllerBrandEmblem(
+                                brand: gamepadManager.controllerBrand,
+                                size: 12,
+                                tintColor: gamepadManager.controllerBrand == .generic ? theme.onlineColor : nil
                             )
+                        } else {
+                            Image(systemName: "gamecontroller")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundColor(theme.textMutedColor)
+                        }
+
                         Text(gamepadManager.controllerDisplayName)
                             .font(.system(size: 11, weight: .bold))
                             .foregroundColor(gamepadManager.hasConnectedGamepad ? theme.textPrimaryColor : theme.textMutedColor)
                             .lineLimit(1)
+
+                        if gamepadManager.hasConnectedGamepad {
+                            ControllerConnectionBadge(
+                                connectionType: gamepadManager.connectionType,
+                                accentColor: gamepadManager.isBackboneController ? theme.brandAccentColor : theme.textSecondaryColor
+                            )
+
+                            ControllerBatteryView(
+                                batteryLevel: gamepadManager.batteryFraction,
+                                batteryState: gamepadManager.batteryState,
+                                connectionType: gamepadManager.connectionType,
+                                theme: theme
+                            )
+                        }
                     }
                     .padding(.horizontal, 9)
                     .frame(height: 28)
                     .background(theme.surfaceColor.opacity(theme.surfaceOpacity), in: Capsule())
                     .overlay(
                         Capsule().strokeBorder(
-                            gamepadManager.isBackboneController ? theme.brandAccentColor.opacity(0.55) : theme.glassStrokeColor,
+                            gamepadManager.hasConnectedGamepad
+                            ? gamepadManager.controllerBrand.brandAccentColor.opacity(gamepadManager.controllerBrand == .generic ? 0.32 : 0.55)
+                            : theme.glassStrokeColor,
                             lineWidth: 0.9
                         )
                     )
