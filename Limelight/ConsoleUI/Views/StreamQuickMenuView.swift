@@ -740,6 +740,10 @@ private final class PassThroughHostingView: UIView {
     private var holdTriggeredOpen: Bool = false
     private let holdDurationSeconds: TimeInterval = 0.72
 
+    private var navRepeatDirection: Int = 0
+    private var navRepeatTimer: Timer?
+    private var navRepeatStepCount: Int = 0
+
     private let selectionHaptic = UISelectionFeedbackGenerator()
     private let lightImpact = UIImpactFeedbackGenerator(style: .light)
     private let mediumImpact = UIImpactFeedbackGenerator(style: .medium)
@@ -887,6 +891,7 @@ private final class PassThroughHostingView: UIView {
     }
 
     @objc func openMenu() {
+        stopNavRepeat()
         if let primary = GCController.controllers().first(where: { $0.extendedGamepad != nil }) {
             state.controllerSnapshot = ControllerHardwareSnapshot.capture(from: primary)
         }
@@ -900,6 +905,7 @@ private final class PassThroughHostingView: UIView {
     }
 
     @objc func closeMenu() {
+        stopNavRepeat()
         guard state.isMenuOpen else { return }
         state.confirmingShutdown = false
         state.statusBanner = nil
@@ -924,6 +930,58 @@ private final class PassThroughHostingView: UIView {
         } else {
             state.connectionWarning = text
         }
+    }
+
+    @objc func updateVerticalHoldDirection(_ direction: Int) {
+        guard state.isMenuOpen else {
+            stopNavRepeat()
+            return
+        }
+        guard direction != navRepeatDirection else { return }
+
+        stopNavRepeat()
+        navRepeatDirection = direction
+        guard direction != 0 else { return }
+
+        handleGamepadCommand(direction < 0 ? 0 : 1)
+        scheduleNavRepeat(direction: direction, delay: 0.22)
+    }
+
+    private func scheduleNavRepeat(direction: Int, delay: TimeInterval) {
+        let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
+            self?.fireNavRepeatStep(direction: direction)
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        navRepeatTimer = timer
+    }
+
+    private func fireNavRepeatStep(direction: Int) {
+        guard state.isMenuOpen, navRepeatDirection == direction, direction != 0 else {
+            stopNavRepeat()
+            return
+        }
+        if let pad = GCController.controllers().first(where: { $0.extendedGamepad != nil })?.extendedGamepad {
+            let stickY = pad.leftThumbstick.yAxis.value
+            let holdingUp = pad.dpad.up.isPressed || pad.dpad.yAxis.value > 0.35 || stickY > 0.30
+            let holdingDown = pad.dpad.down.isPressed || pad.dpad.yAxis.value < -0.35 || stickY < -0.30
+            if (direction < 0 && !holdingUp) || (direction > 0 && !holdingDown) {
+                stopNavRepeat()
+                return
+            }
+        }
+
+        navRepeatStepCount += 1
+        handleGamepadCommand(direction < 0 ? 0 : 1)
+
+        let nextInterval: TimeInterval = navRepeatStepCount >= 5 ? 0.065 : 0.095
+        scheduleNavRepeat(direction: direction, delay: nextInterval)
+    }
+
+    private func stopNavRepeat() {
+        navRepeatTimer?.invalidate()
+        navRepeatTimer = nil
+        navRepeatDirection = 0
+        navRepeatStepCount = 0
     }
 
     @objc func handleGamepadCommand(_ code: Int) {
@@ -1052,6 +1110,7 @@ private final class PassThroughHostingView: UIView {
 
     @objc func cleanup() {
         stopHoldGauge()
+        stopNavRepeat()
         state.isMenuOpen = false
         onMenuActiveChanged = nil
         onShortHomeTap = nil

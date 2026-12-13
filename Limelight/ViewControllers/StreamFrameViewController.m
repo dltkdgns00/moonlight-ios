@@ -888,6 +888,10 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
 - (void)quickMenuGamepadCommand:(NSInteger)commandCode {
     [_quickMenuCoordinator handleGamepadCommand:commandCode];
 }
+
+- (void)quickMenuDirectionChanged:(NSInteger)verticalDirection {
+    [_quickMenuCoordinator updateVerticalHoldDirection:verticalDirection];
+}
 #endif
 
 - (void)userInteractionBegan {

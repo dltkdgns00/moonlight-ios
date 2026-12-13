@@ -185,20 +185,12 @@ static ConsoleHeadlessUnlockRunner *sActiveUnlockRunner = nil;
         usleep(150 * 1000);
         // Press Enter to submit PIN
         [self sendKeyCode:0x0D modifiers:0 modifierKeycode:0];
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (!self.finished && self.statusHandler) {
-                self.statusHandler(@"Windows 데스크톱 전환 대기 중...");
-            }
-        });
         // Allow Windows LogonUI -> user desktop display mode restoration to settle
         usleep(4200 * 1000);
 
         dispatch_async(dispatch_get_main_queue(), ^{
             if (self.finished) {
                 return;
-            }
-            if (self.statusHandler) {
-                self.statusHandler(@"데스크톱 세션 정리 중...");
             }
             [self.streamManager stopStream];
 
@@ -209,9 +201,6 @@ static ConsoleHeadlessUnlockRunner *sActiveUnlockRunner = nil;
                     if (!quitSuccess) {
                         [self abortWithError:quitError ?: @"잠금 해제 후 Desktop 세션을 종료하지 못했습니다."];
                         return;
-                    }
-                    if (!self.finished && self.statusHandler) {
-                        self.statusHandler(@"디스플레이 해상도 안정화 중...");
                     }
                     // Give Sunshine + display driver extra settle time so the next launch keeps full resolution
                     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -233,9 +222,6 @@ static ConsoleHeadlessUnlockRunner *sActiveUnlockRunner = nil;
         self.macroStarted = YES;
         [self.timeoutTimer invalidate];
         self.timeoutTimer = nil;
-        if (self.statusHandler) {
-            self.statusHandler(@"PIN 입력 전송 중...");
-        }
         [self runPinMacro];
     });
 }
@@ -683,7 +669,7 @@ static ConsoleHeadlessUnlockRunner *sActiveUnlockRunner = nil;
 
     if (statusHandler) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            statusHandler(@"PC 잠금 해제 연결 중...");
+            statusHandler(@"PC 잠금 해제 중...");
         });
     }
     [runner startWithConfig:config];

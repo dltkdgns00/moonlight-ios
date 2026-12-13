@@ -1863,7 +1863,7 @@ final class ConsoleSessionViewModel: ObservableObject {
 
         overlayMode = .none
         isBusyOverlay = true
-        busyMessage = "PC 잠금 해제 연결 중..."
+        busyMessage = "PC 잠금 해제 중..."
 
         ConsoleStreamHelper.unlock(
             host,

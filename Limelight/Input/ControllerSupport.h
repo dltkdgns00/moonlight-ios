@@ -21,6 +21,7 @@
 @optional
 - (void) quickMenuHoldStateChanged:(BOOL)holding controller:(GCController*)controller fromHomeButton:(BOOL)fromHomeButton;
 - (void) quickMenuGamepadCommand:(NSInteger)commandCode;
+- (void) quickMenuDirectionChanged:(NSInteger)verticalDirection;
 
 @end
 

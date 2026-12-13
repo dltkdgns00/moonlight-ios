@@ -435,19 +435,41 @@ final class LauncherGamepadManager: ObservableObject {
         prevMenu = nowMenu
         prevOptions = nowOptions
 
-        // Directional state (D-Pad + Left Stick with hysteresis)
+        // Directional state (D-Pad + Left Stick with sticky hysteresis)
         let dir = resolvedDirection(from: pad)
         if dir != activeDirection {
             activeDirection = dir
             stopRepeatTimer()
             if let dir {
                 emitCommand(.move(dir), hapticStyle: .selection)
-                scheduleRepeatTimer(direction: dir, delay: 0.26)
+                scheduleRepeatTimer(direction: dir, delay: 0.22)
             }
         }
     }
 
+    private func isDpadPressed(_ pad: GCExtendedGamepad, for dir: GamepadDirection) -> Bool {
+        switch dir {
+        case .left: return pad.dpad.left.isPressed || pad.dpad.xAxis.value < -0.35
+        case .right: return pad.dpad.right.isPressed || pad.dpad.xAxis.value > 0.35
+        case .up: return pad.dpad.up.isPressed || pad.dpad.yAxis.value > 0.35
+        case .down: return pad.dpad.down.isPressed || pad.dpad.yAxis.value < -0.35
+        }
+    }
+
     private func resolvedDirection(from pad: GCExtendedGamepad) -> GamepadDirection? {
+        if let current = activeDirection, isDpadPressed(pad, for: current) {
+            return current
+        }
+
+        let dx = pad.dpad.xAxis.value
+        let dy = pad.dpad.yAxis.value
+        if abs(dx) > 0.25 || abs(dy) > 0.25 {
+            if abs(dx) >= abs(dy) {
+                return dx < 0 ? .left : .right
+            } else {
+                return dy > 0 ? .up : .down
+            }
+        }
         if pad.dpad.left.isPressed { return .left }
         if pad.dpad.right.isPressed { return .right }
         if pad.dpad.up.isPressed { return .up }
@@ -456,6 +478,16 @@ final class LauncherGamepadManager: ObservableObject {
         let x = pad.leftThumbstick.xAxis.value
         let y = pad.leftThumbstick.yAxis.value
         let threshold = (activeDirection == nil) ? stickEngageThreshold : stickReleaseThreshold
+
+        if let current = activeDirection {
+            switch current {
+            case .left where x < -threshold && abs(x) >= abs(y) * 0.7: return .left
+            case .right where x > threshold && abs(x) >= abs(y) * 0.7: return .right
+            case .up where y > threshold && abs(y) >= abs(x) * 0.7: return .up
+            case .down where y < -threshold && abs(y) >= abs(x) * 0.7: return .down
+            default: break
+            }
+        }
 
         if abs(x) >= abs(y) {
             if x < -threshold { return .left }
@@ -469,9 +501,11 @@ final class LauncherGamepadManager: ObservableObject {
 
     private func scheduleRepeatTimer(direction: GamepadDirection, delay: TimeInterval) {
         repeatStepCount = 0
-        repeatTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
+        let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
             self?.fireRepeatStep(direction: direction)
         }
+        RunLoop.main.add(timer, forMode: .common)
+        repeatTimer = timer
     }
 
     private func fireRepeatStep(direction: GamepadDirection) {
@@ -479,13 +513,22 @@ final class LauncherGamepadManager: ObservableObject {
             stopRepeatTimer()
             return
         }
+        if let livePad = GCController.controllers().first(where: { $0.extendedGamepad != nil })?.extendedGamepad,
+           resolvedDirection(from: livePad) != direction {
+            activeDirection = nil
+            stopRepeatTimer()
+            return
+        }
+
         repeatStepCount += 1
         emitCommand(.move(direction), hapticStyle: .selection)
 
-        let nextInterval: TimeInterval = repeatStepCount >= 5 ? 0.065 : 0.105
-        repeatTimer = Timer.scheduledTimer(withTimeInterval: nextInterval, repeats: false) { [weak self] _ in
+        let nextInterval: TimeInterval = repeatStepCount >= 5 ? 0.065 : 0.095
+        let timer = Timer(timeInterval: nextInterval, repeats: false) { [weak self] _ in
             self?.fireRepeatStep(direction: direction)
         }
+        RunLoop.main.add(timer, forMode: .common)
+        repeatTimer = timer
     }
 
     private func stopRepeatTimer() {

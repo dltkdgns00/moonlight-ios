@@ -50,13 +50,12 @@ static const double MOUSE_SPEED_DIVISOR = 1.25;
     BOOL _quickMenuActive;
     BOOL _homeHoldActive;
     BOOL _comboHoldActive;
-    BOOL _qmPrevUp;
-    BOOL _qmPrevDown;
     BOOL _qmPrevLeft;
     BOOL _qmPrevRight;
     BOOL _qmPrevConfirm;
     BOOL _qmPrevCancel;
     int _qmStickYDir;
+    int _qmActiveVDir;
 }
 
 // UPDATE_BUTTON_FLAG(controller, flag, pressed)
@@ -720,42 +719,55 @@ static const double MOUSE_SPEED_DIVISOR = 1.25;
                 if (self->_quickMenuActive) {
                     float stickY = gamepad.leftThumbstick.yAxis.value;
                     int stickDir = self->_qmStickYDir;
-                    if (stickY > 0.65f) {
+                    if (stickY > 0.50f) {
                         stickDir = 1;
-                    } else if (stickY < -0.65f) {
+                    } else if (stickY < -0.50f) {
                         stickDir = -1;
                     } else if (fabsf(stickY) < 0.30f) {
                         stickDir = 0;
                     }
-                    BOOL stickUpEdge = (stickDir == 1 && self->_qmStickYDir != 1);
-                    BOOL stickDownEdge = (stickDir == -1 && self->_qmStickYDir != -1);
                     self->_qmStickYDir = stickDir;
 
-                    BOOL nowUp = gamepad.dpad.up.pressed;
-                    BOOL nowDown = gamepad.dpad.down.pressed;
+                    BOOL dpadUp = gamepad.dpad.up.pressed || gamepad.dpad.yAxis.value > 0.35f;
+                    BOOL dpadDown = gamepad.dpad.down.pressed || gamepad.dpad.yAxis.value < -0.35f;
+                    int vDir = 0;
+                    if (self->_qmActiveVDir == -1 && (dpadUp || stickDir == 1)) {
+                        vDir = -1;
+                    } else if (self->_qmActiveVDir == 1 && (dpadDown || stickDir == -1)) {
+                        vDir = 1;
+                    } else if (dpadUp || stickDir == 1) {
+                        vDir = -1;
+                    } else if (dpadDown || stickDir == -1) {
+                        vDir = 1;
+                    }
+
+                    if (vDir != self->_qmActiveVDir) {
+                        self->_qmActiveVDir = vDir;
+                        if ([self->_delegate respondsToSelector:@selector(quickMenuDirectionChanged:)]) {
+                            dispatch_async(dispatch_get_main_queue(), ^{
+                                [self->_delegate quickMenuDirectionChanged:vDir];
+                            });
+                        }
+                    }
+
                     BOOL nowLeft = gamepad.dpad.left.pressed;
                     BOOL nowRight = gamepad.dpad.right.pressed;
                     BOOL nowConfirm = self->_swapABXYButtons ? gamepad.buttonB.pressed : gamepad.buttonA.pressed;
                     BOOL nowCancel = (self->_swapABXYButtons ? gamepad.buttonA.pressed : gamepad.buttonB.pressed) || gamepad.buttonMenu.pressed;
 
-                    BOOL upEdge = (nowUp && !self->_qmPrevUp) || stickUpEdge;
-                    BOOL downEdge = (nowDown && !self->_qmPrevDown) || stickDownEdge;
                     BOOL leftEdge = (nowLeft && !self->_qmPrevLeft);
                     BOOL rightEdge = (nowRight && !self->_qmPrevRight);
                     BOOL confirmEdge = (nowConfirm && !self->_qmPrevConfirm);
                     BOOL cancelEdge = (nowCancel && !self->_qmPrevCancel);
 
-                    self->_qmPrevUp = nowUp;
-                    self->_qmPrevDown = nowDown;
                     self->_qmPrevLeft = nowLeft;
                     self->_qmPrevRight = nowRight;
                     self->_qmPrevConfirm = nowConfirm;
                     self->_qmPrevCancel = nowCancel;
 
-                    if ([self->_delegate respondsToSelector:@selector(quickMenuGamepadCommand:)]) {
+                    if ((leftEdge || rightEdge || confirmEdge || cancelEdge) &&
+                        [self->_delegate respondsToSelector:@selector(quickMenuGamepadCommand:)]) {
                         dispatch_async(dispatch_get_main_queue(), ^{
-                            if (upEdge) [self->_delegate quickMenuGamepadCommand:0];
-                            if (downEdge) [self->_delegate quickMenuGamepadCommand:1];
                             if (leftEdge) [self->_delegate quickMenuGamepadCommand:2];
                             if (rightEdge) [self->_delegate quickMenuGamepadCommand:3];
                             if (confirmEdge) [self->_delegate quickMenuGamepadCommand:4];
@@ -1265,13 +1277,12 @@ static const double MOUSE_SPEED_DIVISOR = 1.25;
 -(void) setQuickMenuActive:(BOOL)quickMenuActive
 {
     _quickMenuActive = quickMenuActive;
-    _qmPrevUp = NO;
-    _qmPrevDown = NO;
     _qmPrevLeft = NO;
     _qmPrevRight = NO;
     _qmPrevConfirm = NO;
     _qmPrevCancel = NO;
     _qmStickYDir = 0;
+    _qmActiveVDir = 0;
 
     if (quickMenuActive) {
         NSArray<Controller*> *activeControllers = [_controllers allValues];
@@ -1308,6 +1319,8 @@ static const double MOUSE_SPEED_DIVISOR = 1.25;
     _quickMenuActive = NO;
     _homeHoldActive = NO;
     _comboHoldActive = NO;
+    _qmStickYDir = 0;
+    _qmActiveVDir = 0;
     [[NSNotificationCenter defaultCenter] removeObserver:_controllerConnectObserver];
     [[NSNotificationCenter defaultCenter] removeObserver:_controllerDisconnectObserver];
     [[NSNotificationCenter defaultCenter] removeObserver:_mouseConnectObserver];
