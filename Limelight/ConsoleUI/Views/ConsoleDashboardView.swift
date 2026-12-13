@@ -156,6 +156,7 @@ struct ConsoleDashboardRootView: View {
         .alert("수동으로 PC 추가", isPresented: $sessionVM.isPresentingAddHostPrompt) {
             TextField("PC의 로컬 IP 주소 입력 (예: 192.168.0.10)", text: $manualHostIP)
                 .keyboardType(.URL)
+                .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
             Button("취소", role: .cancel) {
                 manualHostIP = ""

@@ -30,9 +30,14 @@
 #import "AppListResponse.h"
 #import "ConnectionHelper.h"
 #import "AppAssetManager.h"
+#import "Utils.h"
 
 #include <Limelight.h>
 #include <math.h>
+
+@interface ConsoleStreamHelper ()
++ (nullable UIWindow *)activeKeyWindow;
+@end
 
 @interface ConsoleHeadlessUnlockRunner : NSObject <ConnectionCallbacks>
 @property (nonatomic, strong) StreamManager *streamManager;
@@ -54,25 +59,7 @@ static ConsoleHeadlessUnlockRunner *sActiveUnlockRunner = nil;
 
 - (void)startWithConfig:(StreamConfiguration *)config {
     dispatch_async(dispatch_get_main_queue(), ^{
-        UIWindow *targetWindow = nil;
-        for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
-            if ([scene isKindOfClass:[UIWindowScene class]] &&
-                scene.activationState == UISceneActivationStateForegroundActive) {
-                UIWindowScene *windowScene = (UIWindowScene *)scene;
-                for (UIWindow *window in windowScene.windows) {
-                    if (window.isKeyWindow) {
-                        targetWindow = window;
-                        break;
-                    }
-                }
-                if (targetWindow == nil) {
-                    targetWindow = windowScene.windows.firstObject;
-                }
-                if (targetWindow != nil) {
-                    break;
-                }
-            }
-        }
+        UIWindow *targetWindow = [ConsoleStreamHelper activeKeyWindow];
 
         self.hiddenRenderView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 1280, 720)];
         self.hiddenRenderView.alpha = 0.0;
@@ -268,6 +255,33 @@ static ConsoleHeadlessUnlockRunner *sActiveUnlockRunner = nil;
 
 @implementation ConsoleStreamHelper
 
++ (nullable UIWindow *)activeKeyWindow {
+    if (![NSThread isMainThread]) {
+        return nil;
+    }
+
+    UIWindow *fallbackWindow = nil;
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:[UIWindowScene class]]) {
+            continue;
+        }
+        UIWindowScene *windowScene = (UIWindowScene *)scene;
+        if (windowScene.activationState == UISceneActivationStateForegroundActive) {
+            for (UIWindow *window in windowScene.windows) {
+                if (window.isKeyWindow) {
+                    return window;
+                }
+            }
+            if (windowScene.windows.firstObject != nil) {
+                return windowScene.windows.firstObject;
+            }
+        } else if (fallbackWindow == nil) {
+            fallbackWindow = windowScene.windows.firstObject;
+        }
+    }
+    return fallbackWindow;
+}
+
 + (StreamConfiguration *)buildStreamConfigurationForApp:(TemporaryApp *)app {
     StreamConfiguration *streamConfig = [[StreamConfiguration alloc] init];
     streamConfig.host = app.host.activeAddress;
@@ -279,17 +293,28 @@ static ConsoleHeadlessUnlockRunner *sActiveUnlockRunner = nil;
     DataManager *dataMan = [[DataManager alloc] init];
     TemporarySettings *streamSettings = [dataMan getSettings];
 
+    UIWindow *activeWindow = [self activeKeyWindow];
+    UIScreen *screen = activeWindow.windowScene.screen ?: activeWindow.screen ?: [UIScreen mainScreen];
+
     streamConfig.frameRate = [streamSettings.framerate intValue];
-    if (@available(iOS 10.3, *)) {
-        // Don't stream more FPS than the display can show
-        if (streamConfig.frameRate > [UIScreen mainScreen].maximumFramesPerSecond) {
-            streamConfig.frameRate = (int)[UIScreen mainScreen].maximumFramesPerSecond;
-            Log(LOG_W, @"Clamping FPS to maximum refresh rate: %d", streamConfig.frameRate);
-        }
+    // Don't stream more FPS than the display can show
+    if (streamConfig.frameRate > screen.maximumFramesPerSecond) {
+        streamConfig.frameRate = (int)screen.maximumFramesPerSecond;
+        Log(LOG_W, @"Clamping FPS to maximum refresh rate: %d", streamConfig.frameRate);
     }
 
-    streamConfig.height = [streamSettings.height intValue];
-    streamConfig.width = [streamSettings.width intValue];
+    if (streamSettings.resolutionMode == RESOLUTION_MODE_FULL ||
+        streamSettings.resolutionMode == RESOLUTION_MODE_SAFE_AREA) {
+        // Match the display we're about to stream on
+        CGSize displayResolution = [Utils getDisplayResolutionForWindow:activeWindow
+                                                               safeArea:streamSettings.resolutionMode == RESOLUTION_MODE_SAFE_AREA];
+        streamConfig.width = (int)displayResolution.width;
+        streamConfig.height = (int)displayResolution.height;
+        Log(LOG_I, @"Matching display resolution: %dx%d", streamConfig.width, streamConfig.height);
+    } else {
+        streamConfig.height = [streamSettings.height intValue];
+        streamConfig.width = [streamSettings.width intValue];
+    }
     streamConfig.bitRate = [streamSettings.bitrate intValue];
     streamConfig.optimizeGameSettings = streamSettings.optimizeGames;
     streamConfig.playAudioOnPC = streamSettings.playAudioOnPC;
@@ -320,11 +345,9 @@ static ConsoleHeadlessUnlockRunner *sActiveUnlockRunner = nil;
 
     switch (streamSettings.preferredCodec) {
         case CODEC_PREF_AV1:
-#if defined(__IPHONE_16_0) || defined(__TVOS_16_0)
             if (VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1)) {
                 streamConfig.supportedVideoFormats |= VIDEO_FORMAT_AV1_MAIN8;
             }
-#endif
             // Fall-through
 
         case CODEC_PREF_AUTO:
@@ -349,13 +372,11 @@ static ConsoleHeadlessUnlockRunner *sActiveUnlockRunner = nil;
         }
     }
 
-#if defined(__IPHONE_16_0) || defined(__TVOS_16_0)
     // Add the AV1 Main10 format if AV1 and HDR are both enabled and supported
     if ((streamConfig.supportedVideoFormats & VIDEO_FORMAT_MASK_AV1) && streamSettings.enableHdr &&
         VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1) && (AVPlayer.availableHDRModes & AVPlayerHDRModeHDR10) != 0) {
         streamConfig.supportedVideoFormats |= VIDEO_FORMAT_AV1_MAIN10;
     }
-#endif
 
     return streamConfig;
 }
@@ -375,11 +396,7 @@ static ConsoleHeadlessUnlockRunner *sActiveUnlockRunner = nil;
 }
 
 + (BOOL)supportsHardwareAV1 {
-#if defined(__IPHONE_16_0) || defined(__TVOS_16_0)
     return VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1);
-#else
-    return NO;
-#endif
 }
 
 + (BOOL)supportsHardwareHEVC {
@@ -392,10 +409,9 @@ static ConsoleHeadlessUnlockRunner *sActiveUnlockRunner = nil;
 }
 
 + (NSInteger)maximumDisplayFPS {
-    if (@available(iOS 10.3, *)) {
-        return [UIScreen mainScreen].maximumFramesPerSecond;
-    }
-    return 60;
+    UIWindow *activeWindow = [self activeKeyWindow];
+    UIScreen *screen = activeWindow.windowScene.screen ?: activeWindow.screen ?: [UIScreen mainScreen];
+    return screen.maximumFramesPerSecond;
 }
 
 + (NSInteger)recommendedBitrateKbpsForWidth:(NSInteger)width

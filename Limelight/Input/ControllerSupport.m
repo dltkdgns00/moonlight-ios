@@ -696,10 +696,7 @@ static const double MOUSE_SPEED_DIVISOR = 1.25;
             }
             
             controller.extendedGamepad.valueChangedHandler = ^(GCExtendedGamepad *gamepad, GCControllerElement *element) {
-                BOOL homePressed = NO;
-                if (@available(iOS 14.0, tvOS 14.0, *)) {
-                    homePressed = (gamepad.buttonHome != nil && gamepad.buttonHome.pressed);
-                }
+                BOOL homePressed = (gamepad.buttonHome != nil && gamepad.buttonHome.pressed);
                 BOOL comboPressed = (gamepad.leftShoulder.pressed && gamepad.rightShoulder.pressed && gamepad.buttonMenu.pressed);
 
                 if (homePressed != self->_homeHoldActive) {

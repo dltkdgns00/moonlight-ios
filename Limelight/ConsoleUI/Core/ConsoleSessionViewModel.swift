@@ -2027,8 +2027,8 @@ final class ConsoleSessionViewModel: ObservableObject {
 
     func applyCustomResolution(width: Int, height: Int) {
         let maxDim = ConsoleStreamHelper.supportsHardwareHEVC() ? 8192 : 4096
-        let clampedW = max(256, min(width, maxDim))
-        let clampedH = max(256, min(height, maxDim))
+        let clampedW = max(256, min(width, maxDim) & ~1)
+        let clampedH = max(256, min(height, maxDim) & ~1)
         settingsState.resolutionPreset = .custom
         settingsState.width = clampedW
         settingsState.height = clampedH

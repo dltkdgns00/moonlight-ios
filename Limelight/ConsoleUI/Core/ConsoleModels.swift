@@ -545,16 +545,25 @@ struct ConsoleSettingsState: Equatable {
             ?? UIApplication.shared.connectedScenes
                 .compactMap { $0 as? UIWindowScene }
                 .first?.windows.first
-        let scale = window?.screen.scale ?? UIScreen.main.scale
-        let bounds = window?.bounds ?? UIScreen.main.bounds
+        if let window, window.bounds.width >= window.bounds.height {
+            let safeSize = Utils.getDisplayResolution(for: window, safeArea: true)
+            let fullSize = Utils.getDisplayResolution(for: window, safeArea: false)
+            return (Int(safeSize.width), Int(fullSize.width), Int(fullSize.height))
+        }
+        let screen = window?.windowScene?.screen ?? window?.screen ?? UIScreen.main
+        let bounds = window?.bounds ?? screen.bounds
         let landscapeW = max(bounds.width, bounds.height)
         let landscapeH = min(bounds.width, bounds.height)
         let insets = window?.safeAreaInsets ?? .zero
-        let horizontalInset = max(insets.left + insets.right, insets.top + insets.bottom)
-        let safeW = Int(round((landscapeW - (landscapeW == bounds.width ? insets.left + insets.right : horizontalInset)) * scale))
-        let fullW = Int(round(landscapeW * scale))
-        let fullH = Int(round(landscapeH * scale))
-        return (max(safeW, 640), max(fullW, 640), max(fullH, 360))
+        let maxSideInset = landscapeW == bounds.width
+            ? max(insets.left, insets.right)
+            : max(insets.left, insets.right, insets.top, insets.bottom)
+        let safeW = landscapeW - 2.0 * maxSideInset
+        let nativeScale = screen.nativeScale > 0 ? screen.nativeScale : screen.scale
+        let pixelSafeW = max(256, Int(round(safeW * nativeScale)) & ~1)
+        let pixelFullW = max(256, Int(round(landscapeW * nativeScale)) & ~1)
+        let pixelFullH = max(256, Int(round(landscapeH * nativeScale)) & ~1)
+        return (pixelSafeW, pixelFullW, pixelFullH)
     }
 
     static func dimensions(for preset: ResolutionPreset, customWidth: Int, customHeight: Int) -> (Int, Int) {
@@ -566,7 +575,7 @@ struct ConsoleSettingsState: Equatable {
         case .r4K: return (3840, 2160)
         case .safeArea: return (screen.safeWidth, screen.fullHeight)
         case .fullScreen: return (screen.fullWidth, screen.fullHeight)
-        case .custom: return (max(customWidth, 256), max(customHeight, 256))
+        case .custom: return (max(256, customWidth & ~1), max(256, customHeight & ~1))
         }
     }
 
