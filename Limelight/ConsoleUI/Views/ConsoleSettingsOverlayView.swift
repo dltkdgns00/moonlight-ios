@@ -222,6 +222,7 @@ private struct SettingsRowView: View {
         case .framerate: return "프레임레이트 (FPS)"
         case .bitrate: return "비디오 비트레이트"
         case .codec: return "선호 비디오 코덱"
+        case .videoScaling: return "비디오 화면 비율"
         case .hdr: return "HDR10 출력"
         case .framePacing: return "프레임 페이싱"
         case .optimizeGames: return "게임 설정 자동 최적화"
@@ -230,7 +231,6 @@ private struct SettingsRowView: View {
         case .touchMode: return "화면 터치 입력 방식"
         case .multiController: return "멀티 컨트롤러 모드"
         case .swapABXY: return "A/B 및 X/Y 버튼 스왑"
-        case .btMouse: return "Citrix X1 블루투스 마우스 지원"
         case .statsOverlay: return "실시간 성능 통계 오버레이"
         case .themeSelector: return "콘솔 런처 테마"
         case .reloadCustomThemes: return "외부 JSON 테마 다시 불러오기"
@@ -249,6 +249,7 @@ private struct SettingsRowView: View {
         case .optimalPreset: return ConsoleDeviceProfile.current.rowSubtitle
         case .resolution: return "현재 출력: \(s.width) × \(s.height)"
         case .bitrate: return "좌/우 방향키로 0.5 ~ 150 Mbps 단계 조절"
+        case .videoScaling: return "Fit (비율 유지) · Fill (꽉 채움) · Stretch (화면 늘림)"
         case .hdr: return ConsoleStreamHelper.supportsHDR10() ? nil : "현재 기기에서 HDR10을 지원하지 않습니다"
         case .themeSelector: return "\(theme.subtitle) (\(theme.author))"
         case .reloadCustomThemes: return "파일 앱 > Moonlight > Themes/*.json 추가 가능 (Playnite 방식)"
@@ -282,6 +283,7 @@ private struct SettingsRowView: View {
         case .framerate: return "\(s.framerate) FPS"
         case .bitrate: return s.bitrateDisplayText
         case .codec: return s.preferredCodec.label
+        case .videoScaling: return s.videoScalingMode.label
         case .hdr:
             if !ConsoleStreamHelper.supportsHDR10() { return "미지원" }
             return s.enableHdr ? "켜짐" : "꺼짐"
@@ -298,7 +300,6 @@ private struct SettingsRowView: View {
         case .touchMode: return s.absoluteTouchMode ? "직접 터치스크린" : "터치패드"
         case .multiController: return s.multiController ? "자동 (멀티)" : "단일 컨트롤러"
         case .swapABXY: return s.swapABXYButtons ? "스왑 (Nintendo 배열)" : "기본 (Xbox 배열)"
-        case .btMouse: return s.btMouseSupport ? "켜짐" : "꺼짐"
         case .statsOverlay: return s.statsOverlay ? "켜짐" : "꺼짐"
         case .themeSelector: return theme.name
         case .reloadCustomThemes: return "스캔 (\(themeManager.availableThemes.count)개)"

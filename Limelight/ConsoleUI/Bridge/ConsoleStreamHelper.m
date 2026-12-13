@@ -370,6 +370,10 @@ static ConsoleHeadlessUnlockRunner *sActiveUnlockRunner = nil;
     return (uint32_t)settings.preferredCodec;
 }
 
++ (uint32_t)videoScalingModeForSettings:(TemporarySettings *)settings {
+    return (uint32_t)settings.videoScalingMode;
+}
+
 + (BOOL)supportsHardwareAV1 {
 #if defined(__IPHONE_16_0) || defined(__TVOS_16_0)
     return VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1);

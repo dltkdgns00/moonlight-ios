@@ -58,6 +58,10 @@
         [_callbacks launchFailed:@"Failed to connect to PC"];
         return;
     }
+
+    // Preserve the shared placeholder UID for GFE, but allow non-GFE hosts
+    // to identify and manage this client using its real persisted UID.
+    [hMan setUseTrueUid:![serverState containsString:@"MJOLNIR"]];
     
     if (![pairStatus isEqualToString:@"1"]) {
         // Not paired
@@ -99,7 +103,7 @@
     
     // Initializing the renderer must be done on the main thread
     dispatch_async(dispatch_get_main_queue(), ^{
-        VideoDecoderRenderer* renderer = [[VideoDecoderRenderer alloc] initWithView:self->_renderView callbacks:self->_callbacks streamAspectRatio:(float)self->_config.width / (float)self->_config.height useFramePacing:self->_config.useFramePacing];
+        VideoDecoderRenderer* renderer = [[VideoDecoderRenderer alloc] initWithView:self->_renderView callbacks:self->_callbacks useFramePacing:self->_config.useFramePacing];
         self->_connection = [[Connection alloc] initWithConfig:self->_config renderer:renderer connectionCallbacks:self->_callbacks];
         NSOperationQueue* opQueue = [[NSOperationQueue alloc] init];
         [opQueue addOperation:self->_connection];

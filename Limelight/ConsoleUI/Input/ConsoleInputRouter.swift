@@ -15,6 +15,7 @@ enum SettingsRowID: Equatable, Identifiable {
     case framerate
     case bitrate
     case codec
+    case videoScaling
     case hdr
     case framePacing
     case optimizeGames
@@ -25,7 +26,6 @@ enum SettingsRowID: Equatable, Identifiable {
     case touchMode
     case multiController
     case swapABXY
-    case btMouse
     case statsOverlay
 
     // Theme & Console
@@ -45,6 +45,7 @@ enum SettingsRowID: Equatable, Identifiable {
         case .framerate: return "framerate"
         case .bitrate: return "bitrate"
         case .codec: return "codec"
+        case .videoScaling: return "videoScaling"
         case .hdr: return "hdr"
         case .framePacing: return "framePacing"
         case .optimizeGames: return "optimizeGames"
@@ -53,7 +54,6 @@ enum SettingsRowID: Equatable, Identifiable {
         case .touchMode: return "touchMode"
         case .multiController: return "multiController"
         case .swapABXY: return "swapABXY"
-        case .btMouse: return "btMouse"
         case .statsOverlay: return "statsOverlay"
         case .themeSelector: return "themeSelector"
         case .reloadCustomThemes: return "reloadCustomThemes"
@@ -69,9 +69,9 @@ enum SettingsRowID: Equatable, Identifiable {
     static func rows(for category: SettingsCategory) -> [SettingsRowID] {
         switch category {
         case .video:
-            return [.optimalPreset, .resolution, .framerate, .bitrate, .codec, .hdr, .framePacing, .optimizeGames]
+            return [.optimalPreset, .resolution, .framerate, .bitrate, .codec, .videoScaling, .hdr, .framePacing, .optimizeGames]
         case .inputAudio:
-            return [.playAudioOnPC, .onscreenControls, .touchMode, .multiController, .swapABXY, .btMouse, .statsOverlay]
+            return [.playAudioOnPC, .onscreenControls, .touchMode, .multiController, .swapABXY, .statsOverlay]
         case .theme:
             return [.themeSelector, .reloadCustomThemes, .uiSoundEffects, .customWolURL, .customShutdownURL, .windowsPin, .steamGridDBKey, .showHiddenApps]
         }
@@ -279,6 +279,12 @@ final class ConsoleInputRouter {
             let nextIdx = (idx + delta + codecs.count) % codecs.count
             sessionVM.settingsState.preferredCodec = codecs[nextIdx]
 
+        case .videoScaling:
+            let modes = ConsoleSettingsState.VideoScalingChoice.allCases
+            let idx = modes.firstIndex(of: sessionVM.settingsState.videoScalingMode) ?? 0
+            let nextIdx = (idx + delta + modes.count) % modes.count
+            sessionVM.settingsState.videoScalingMode = modes[nextIdx]
+
         case .hdr:
             if ConsoleStreamHelper.supportsHDR10() {
                 sessionVM.settingsState.enableHdr.toggle()
@@ -305,9 +311,6 @@ final class ConsoleInputRouter {
 
         case .swapABXY:
             sessionVM.settingsState.swapABXYButtons.toggle()
-
-        case .btMouse:
-            sessionVM.settingsState.btMouseSupport.toggle()
 
         case .statsOverlay:
             sessionVM.settingsState.statsOverlay.toggle()

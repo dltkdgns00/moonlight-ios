@@ -21,6 +21,7 @@ NS_ASSUME_NONNULL_BEGIN
 + (StreamConfiguration *)buildStreamConfigurationForApp:(TemporaryApp *)app;
 + (UIViewController *)makeStreamViewControllerWithConfig:(StreamConfiguration *)config;
 + (uint32_t)preferredCodecForSettings:(TemporarySettings *)settings;
++ (uint32_t)videoScalingModeForSettings:(TemporarySettings *)settings;
 
 + (BOOL)supportsHardwareAV1;
 + (BOOL)supportsHardwareHEVC;

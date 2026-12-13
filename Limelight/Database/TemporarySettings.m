@@ -43,7 +43,6 @@
     self.optimizeGames = [[NSUserDefaults standardUserDefaults] boolForKey:@"optimizeGames"];
     self.multiController = [[NSUserDefaults standardUserDefaults] boolForKey:@"multipleControllers"];
     self.swapABXYButtons = [[NSUserDefaults standardUserDefaults] boolForKey:@"swapABXYButtons"];
-    self.btMouseSupport = [[NSUserDefaults standardUserDefaults] boolForKey:@"btMouseSupport"];
     self.statsOverlay = [[NSUserDefaults standardUserDefaults] boolForKey:@"statsOverlay"];
     
     NSInteger _screenSize = [[NSUserDefaults standardUserDefaults] integerForKey:@"streamResolution"];
@@ -68,11 +67,21 @@
             abort();
     }
     self.onscreenControls = [NSNumber numberWithInteger:OnScreenControlsLevelOff];
+    self.resolutionMode = RESOLUTION_MODE_FIXED;
 #else
     self.bitrate = settings.bitrate;
     self.framerate = settings.framerate;
     self.height = settings.height;
     self.width = settings.width;
+    self.resolutionMode = (ResolutionMode)settings.resolutionMode;
+    if (self.resolutionMode == RESOLUTION_MODE_FIXED) {
+        if ([self.width intValue] == -1) {
+            self.resolutionMode = RESOLUTION_MODE_FULL;
+        }
+        else if ([self.width intValue] == -2) {
+            self.resolutionMode = RESOLUTION_MODE_SAFE_AREA;
+        }
+    }
     self.audioConfig = settings.audioConfig;
     self.preferredCodec = settings.preferredCodec;
     self.useFramePacing = settings.useFramePacing;
@@ -82,9 +91,9 @@
     self.multiController = settings.multiController;
     self.swapABXYButtons = settings.swapABXYButtons;
     self.onscreenControls = settings.onscreenControls;
-    self.btMouseSupport = settings.btMouseSupport;
     self.absoluteTouchMode = settings.absoluteTouchMode;
     self.statsOverlay = settings.statsOverlay;
+    self.videoScalingMode = (typeof(self.videoScalingMode))settings.videoScalingMode;
 #endif
     self.uniqueId = settings.uniqueId;
     

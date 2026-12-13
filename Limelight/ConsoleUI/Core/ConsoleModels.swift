@@ -503,12 +503,29 @@ struct ConsoleSettingsState: Equatable {
         }
     }
 
+    enum VideoScalingChoice: UInt32, CaseIterable, Identifiable {
+        case fit = 0
+        case fill = 1
+        case stretch = 2
+
+        var id: UInt32 { rawValue }
+
+        var label: String {
+            switch self {
+            case .fit: return ConsoleL10n.t("화면 맞춤 (Fit)", "Fit")
+            case .fill: return ConsoleL10n.t("화면 채움 (Fill)", "Fill")
+            case .stretch: return ConsoleL10n.t("화면 늘림 (Stretch)", "Stretch")
+            }
+        }
+    }
+
     var width: Int
     var height: Int
     var resolutionPreset: ResolutionPreset
     var framerate: Int
     var bitrateKbps: Int
     var preferredCodec: CodecChoice
+    var videoScalingMode: VideoScalingChoice
     var enableHdr: Bool
     var useFramePacing: Bool
     var optimizeGames: Bool
@@ -517,7 +534,6 @@ struct ConsoleSettingsState: Equatable {
     var swapABXYButtons: Bool
     var onscreenControls: Int
     var absoluteTouchMode: Bool
-    var btMouseSupport: Bool
     var statsOverlay: Bool
     var audioConfig: Int
 
@@ -556,21 +572,39 @@ struct ConsoleSettingsState: Equatable {
 
     static func loadFromDataManager() -> ConsoleSettingsState {
         let settings = DataManager().getSettings()!
-        let width = settings.width.intValue
-        let height = settings.height.intValue
         let screen = screenMetrics()
+        var width = settings.width.intValue
+        var height = settings.height.intValue
 
         let preset: ResolutionPreset
-        if width == 640 && height == 360 { preset = .r360p }
-        else if width == 1280 && height == 720 { preset = .r720p }
-        else if width == 1920 && height == 1080 { preset = .r1080p }
-        else if width == 3840 && height == 2160 { preset = .r4K }
-        else if width == screen.safeWidth && height == screen.fullHeight { preset = .safeArea }
-        else if width == screen.fullWidth && height == screen.fullHeight { preset = .fullScreen }
-        else { preset = .custom }
+        switch settings.resolutionMode.rawValue {
+        case 1: // RESOLUTION_MODE_SAFE_AREA
+            preset = .safeArea
+            width = screen.safeWidth
+            height = screen.fullHeight
+        case 2: // RESOLUTION_MODE_FULL
+            preset = .fullScreen
+            width = screen.fullWidth
+            height = screen.fullHeight
+        default:
+            if width == 640 && height == 360 { preset = .r360p }
+            else if width == 1280 && height == 720 { preset = .r720p }
+            else if width == 1920 && height == 1080 { preset = .r1080p }
+            else if width == 3840 && height == 2160 { preset = .r4K }
+            else if width == screen.safeWidth && height == screen.fullHeight { preset = .safeArea }
+            else if width == screen.fullWidth && height == screen.fullHeight { preset = .fullScreen }
+            else {
+                preset = .custom
+                width = max(width, 640)
+                height = max(height, 360)
+            }
+        }
 
         let rawCodec = ConsoleStreamHelper.preferredCodec(for: settings)
         let codec = CodecChoice(rawValue: rawCodec) ?? .auto
+
+        let rawScaling = ConsoleStreamHelper.videoScalingMode(for: settings)
+        let scaling = VideoScalingChoice(rawValue: rawScaling) ?? .fit
 
         let rawBitrate = settings.bitrate.intValue
         let snappedBitrate = bitrateTableKbps.first(where: { rawBitrate <= $0 }) ?? bitrateTableKbps.last ?? 20000
@@ -582,6 +616,7 @@ struct ConsoleSettingsState: Equatable {
             framerate: settings.framerate.intValue,
             bitrateKbps: snappedBitrate,
             preferredCodec: codec,
+            videoScalingMode: scaling,
             enableHdr: settings.enableHdr,
             useFramePacing: settings.useFramePacing,
             optimizeGames: settings.optimizeGames,
@@ -590,18 +625,26 @@ struct ConsoleSettingsState: Equatable {
             swapABXYButtons: settings.swapABXYButtons,
             onscreenControls: settings.onscreenControls.intValue,
             absoluteTouchMode: settings.absoluteTouchMode,
-            btMouseSupport: settings.btMouseSupport,
             statsOverlay: settings.statsOverlay,
             audioConfig: settings.audioConfig.intValue
         )
     }
 
     func saveToDataManager() {
+        let rawMode: Int32
+        switch resolutionPreset {
+        case .safeArea: rawMode = 1 // RESOLUTION_MODE_SAFE_AREA
+        case .fullScreen: rawMode = 2 // RESOLUTION_MODE_FULL
+        default: rawMode = 0 // RESOLUTION_MODE_FIXED
+        }
+        let mode = ResolutionMode(rawValue: rawMode) ?? ResolutionMode(rawValue: 0)!
+
         DataManager().saveSettings(
             withBitrate: bitrateKbps,
             framerate: framerate,
             height: height,
             width: width,
+            resolutionMode: mode,
             audioConfig: max(audioConfig, 2),
             onscreenControls: onscreenControls,
             optimizeGames: optimizeGames,
@@ -611,9 +654,9 @@ struct ConsoleSettingsState: Equatable {
             preferredCodec: preferredCodec.rawValue,
             useFramePacing: useFramePacing,
             enableHdr: enableHdr,
-            btMouseSupport: btMouseSupport,
             absoluteTouchMode: absoluteTouchMode,
-            statsOverlay: statsOverlay
+            statsOverlay: statsOverlay,
+            videoScalingMode: videoScalingMode.rawValue
         )
     }
 

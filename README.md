@@ -70,14 +70,16 @@
 
 ## 빌드 및 iPhone 설치 방법
 
-### 1. 저장소 클론 및 프로젝트 열기
+### 1. 저장소 클론 및 의존성 준비
 ```bash
 git clone --recursive https://github.com/dltkdgns00/moonlight-ios.git
 cd moonlight-ios
+python3 setup-deps.py
 ```
-이미 클론한 경우 서브모듈을 먼저 동기화하세요:
+이미 클론한 경우 서브모듈 동기화 및 프리빌드 의존성을 다운로드하세요:
 ```bash
 git submodule update --init --recursive
+python3 setup-deps.py
 ```
 이후 `Moonlight.xcodeproj`를 Xcode에서 엽니다.
 
